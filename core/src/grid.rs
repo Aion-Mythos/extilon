@@ -336,6 +336,14 @@ impl Grid {
             }
             row.cells.truncate(row.used());
             text.append(&mut row.cells);
+            // More rows in between would tear a picture apart, so its rows are
+            // cut off instead.
+            // shortcut: the text beside a picture stays cut off when the pane
+            // grows again. Keep the hidden cells once that bothers someone.
+            if text.first().is_some_and(shows_picture) {
+                text.truncate(cols);
+                text.pop_if(|cell| cell.flags.contains(Flags::WIDE));
+            }
 
             let first = self.lines.len();
             let breaks = wrap(std::mem::take(&mut text), cols, &mut self.lines);
@@ -364,6 +372,10 @@ fn retire(row: &mut Row, bg: Color) -> (Row, Row) {
         cells.fill(Cell::blank(bg));
     }
     (Row { cells: text, wrapped: row.wrapped }, Row { cells, wrapped: false })
+}
+
+fn shows_picture(cell: &Cell) -> bool {
+    cell.extra.as_ref().is_some_and(|extra| extra.image.is_some())
 }
 
 /// Cuts one logical line into rows of at most `cols` cells and appends them to
@@ -505,6 +517,17 @@ mod tests {
         g.resize(2, 4, at(1, 0), true);
         assert_eq!(all(&g)[0], "ab漢");
         assert_eq!(g.lines[0].used(), 4);
+    }
+
+    #[test]
+    fn a_picture_stays_in_one_piece() {
+        let mut g = grid(6, 10, &["##abcd", "##ef", "$"]);
+        for row in 0..2 {
+            g.row_mut(row).cells[0].extra_mut().image =
+                Some(crate::cell::ImageTile { col: 0, row: row as u16 });
+        }
+        g.resize(3, 4, at(2, 0), true);
+        assert_eq!(all(&g), ["##ab", "##ef", "$"]);
     }
 
     #[test]

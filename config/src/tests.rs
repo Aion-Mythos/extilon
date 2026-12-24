@@ -71,6 +71,7 @@ fn every_setting_is_read() {
             cursor = { shape = "bar", blink = false },
             scrollback = 5, padding = 0,
             guard = { "make" },
+            panes = { dim = 0 },
             keys = { fetch = "F1", copy = false },
             fetch = {
                 show = "never", logo = "pics/a.png",
@@ -82,7 +83,7 @@ fn every_setting_is_read() {
     .expect("a good configuration");
     assert_eq!(config.font, Font { family: "Hack".into(), size: 12.5 });
     assert_eq!(config.cursor, CursorStyle { shape: CursorShape::Bar, blink: false });
-    assert_eq!((config.scrollback, config.padding), (5, 0.0));
+    assert_eq!((config.scrollback, config.padding, config.dim), (5, 0.0, 0.0));
     assert_eq!(config.guard, ["make"]);
     let key = |name| config.keys.iter().find(|(key, _)| *key == name).map(|(_, keys)| &**keys);
     assert_eq!((key("fetch"), key("copy")), (Some("F1"), Some("")));

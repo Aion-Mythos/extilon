@@ -38,6 +38,8 @@ mod ffi {
         #[qproperty(i32, current)]
         #[qproperty(QListQVariant, panes)]
         #[qproperty(i32, focus)]
+        #[qproperty(bool, several)]
+        #[qproperty(bool, zoomed)]
         #[qproperty(i32, revision)]
         #[qproperty(QString, error)]
         type Mux = super::MuxRust;
@@ -93,8 +95,9 @@ mod ffi {
         #[qinvokable]
         fn grow(self: &Self, direction: &QString);
 
+        /// Lets a pane fill its tab and shows it, or ends that.
         #[qinvokable]
-        fn toggle_zoom(self: &Self);
+        fn zoom_pane(self: &Self, pane: i32);
 
         /// Puts a divider of the current tab at a share of what it divides.
         #[qinvokable]
@@ -156,6 +159,10 @@ pub struct MuxRust {
     panes: QList<QVariant>,
     /// The ID of the pane that gets the keys.
     focus: i32,
+    /// Whether the tab in front has more than one pane.
+    several: bool,
+    /// Whether the one in focus covers the others.
+    zoomed: bool,
     /// Counts the changes of the session, so that QML can react to them.
     revision: i32,
     /// Why there is no connection, or nothing.
@@ -204,7 +211,10 @@ impl ffi::Mux {
             panes.append(QVariant::from(&to_qml(*pane)));
         }
         let current = session.tabs.iter().position(|tab| tab.id == session.current).unwrap_or(0);
-        let focus = session.tabs.get(current).map_or(0, |tab| to_qml(tab.focus));
+        let front = session.tabs.get(current);
+        let focus = front.map_or(0, |tab| to_qml(tab.focus));
+        let several = front.is_some_and(|tab| matches!(tab.layout, Layout::Split(_)));
+        let zoomed = front.is_some_and(|tab| tab.zoomed);
         let name = QString::from(&session.name);
         let revision = self.revision + 1;
         // First the panes, so that the one in focus exists.
@@ -212,6 +222,8 @@ impl ffi::Mux {
         self.as_mut().set_name(name);
         self.as_mut().set_current(current as i32);
         self.as_mut().set_focus(focus);
+        self.as_mut().set_several(several);
+        self.as_mut().set_zoomed(zoomed);
         self.set_revision(revision);
     }
 
@@ -286,8 +298,14 @@ impl ffi::Mux {
         }
     }
 
-    fn toggle_zoom(&self) {
-        client().send(&ToDaemon::ToggleZoom);
+    fn zoom_pane(&self, pane: i32) {
+        // Zooming is about the pane in focus of the tab in front. The menu of
+        // another tab makes it that first.
+        if let Some(tab) = self.tab_of(pane) {
+            client().send(&ToDaemon::SelectTab(tab.id));
+            client().send(&ToDaemon::Focus(from_qml(pane)));
+            client().send(&ToDaemon::ToggleZoom);
+        }
     }
 
     fn set_ratio(&self, divider: i32, ratio: f64) {

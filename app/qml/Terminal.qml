@@ -54,6 +54,13 @@ TerminalView {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        visible: view.pane !== Mux.focus && Mux.hasNeighbours(view.pane, Mux.revision)
+        color: Settings.background
+        opacity: Settings.dim
+    }
+
     MouseArea {
         property int clicks: 0
         property double lastPress: 0

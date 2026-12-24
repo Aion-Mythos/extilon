@@ -17,6 +17,8 @@ pub struct Theme {
     pub palette: Palette,
     /// Background of the tab bar, menus and panels.
     pub surface: Rgb,
+    /// Lines between panes.
+    pub border: Rgb,
     /// Text that matters less.
     pub muted: Rgb,
     /// Marks the current tab and things that can be clicked.
@@ -73,6 +75,7 @@ impl Theme {
         let theme = Self {
             name: name.to_owned(),
             surface: color(&mut section, "surface")?.unwrap_or(background.mix(foreground, 0.08)),
+            border: color(&mut section, "border")?.unwrap_or(background.mix(foreground, 0.2)),
             muted: color(&mut section, "muted")?.unwrap_or(background.mix(foreground, 0.6)),
             accent: color(&mut section, "accent")?.unwrap_or(ansi[4]),
             warning: color(&mut section, "warning")?.unwrap_or(ansi[1]),

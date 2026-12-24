@@ -8,6 +8,7 @@ return {
   cursor = "#d8dee9",
   selection = "#434c5e",
   surface = "#292e39",
+  border = "#4c566a",
   muted = "#8f9bb3",
   accent = "#88c0d0",
   warning = "#bf616a",

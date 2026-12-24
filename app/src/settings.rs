@@ -25,9 +25,11 @@ mod ffi {
         #[qproperty(QString, background)]
         #[qproperty(QString, foreground)]
         #[qproperty(QString, surface)]
+        #[qproperty(QString, border)]
         #[qproperty(QString, muted)]
         #[qproperty(QString, accent)]
         #[qproperty(QString, warning)]
+        #[qproperty(f64, dim)]
         type Settings = super::SettingsRust;
 
         /// Fills in the properties and follows changes of the files.
@@ -53,9 +55,12 @@ pub struct SettingsRust {
     background: QString,
     foreground: QString,
     surface: QString,
+    border: QString,
     muted: QString,
     accent: QString,
     warning: QString,
+    /// How much panes without the focus fade.
+    dim: f64,
 }
 
 /// The last configuration that was good, and what is wrong with the files.
@@ -110,9 +115,11 @@ impl ffi::Settings {
         self.as_mut().set_background(text(&theme.palette.background));
         self.as_mut().set_foreground(text(&theme.palette.foreground));
         self.as_mut().set_surface(text(&theme.surface));
+        self.as_mut().set_border(text(&theme.border));
         self.as_mut().set_muted(text(&theme.muted));
         self.as_mut().set_accent(text(&theme.accent));
         self.as_mut().set_warning(text(&theme.warning));
+        self.as_mut().set_dim(config.dim);
         self.as_mut().set_error(QString::from(&error()));
         let revision = self.revision + 1;
         self.set_revision(revision);

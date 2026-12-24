@@ -52,10 +52,13 @@ pub struct Config {
     pub theme: Theme,
     /// How the cursor looks until a program changes it.
     pub cursor: CursorStyle,
-    /// Rows of history per tab.
+    /// Rows of history per pane.
     pub scrollback: usize,
     /// Space around the grid, in logical pixels.
     pub padding: f32,
+    /// How much panes without the focus fade into the background, from 0 for
+    /// not at all to 1.
+    pub dim: f64,
     /// The system information in the first tab.
     pub fetch: Fetch,
     /// Programs that should not be closed by accident, such as `pacman`,
@@ -119,11 +122,23 @@ pub const FETCH_MODULES: [&str; 13] = [
 ];
 
 /// Every action that has a shortcut, with the default.
-const KEYS: [(&str, &str); 9] = [
+const KEYS: [(&str, &str); 21] = [
     ("new_tab", "Ctrl+Shift+T"),
-    ("close_tab", "Ctrl+Shift+W"),
     ("next_tab", "Ctrl+Tab"),
     ("previous_tab", "Ctrl+Shift+Tab"),
+    ("split_right", "Ctrl+Shift+D"),
+    ("split_down", "Ctrl+Shift+E"),
+    ("focus_left", "Alt+Left"),
+    ("focus_right", "Alt+Right"),
+    ("focus_up", "Alt+Up"),
+    ("focus_down", "Alt+Down"),
+    ("resize_left", "Alt+Shift+Left"),
+    ("resize_right", "Alt+Shift+Right"),
+    ("resize_up", "Alt+Shift+Up"),
+    ("resize_down", "Alt+Shift+Down"),
+    ("zoom", "Ctrl+Shift+Z"),
+    ("close_pane", "Ctrl+Shift+W"),
+    ("detach", "Ctrl+Shift+Q"),
     ("copy", "Ctrl+Shift+C"),
     ("paste", "Ctrl+Shift+V"),
     ("page_up", "Shift+PgUp"),
@@ -142,6 +157,7 @@ impl Default for Config {
             cursor: CursorStyle { shape: CursorShape::Block, blink: true },
             scrollback: 10_000,
             padding: 6.0,
+            dim: 0.2,
             fetch: Fetch {
                 show: FetchShow::FirstTab,
                 logo: FetchLogo::Builtin,
@@ -205,6 +221,10 @@ impl Config {
                 *shortcut = keys.string_or_false(name)?.unwrap_or(std::mem::take(shortcut));
             }
             keys.finish()?;
+        }
+        if let Some(mut panes) = root.section("panes")? {
+            config.dim = panes.number("dim", 0.0..=1.0)?.unwrap_or(config.dim);
+            panes.finish()?;
         }
         if let Some(fetch) = root.section("fetch")? {
             config.fetch.read(fetch, dir)?;

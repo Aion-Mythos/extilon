@@ -7,9 +7,10 @@
 ---@field font? extilon.Font
 ---@field theme? string Name of a file in themes/, without ".lua". Default "catppuccin-mocha".
 ---@field cursor? extilon.Cursor
----@field scrollback? integer Rows of history per tab. Default 10000.
+---@field scrollback? integer Rows of history per pane. Default 10000.
 ---@field padding? number Space around the text in pixels. Default 6.
----@field guard? string[] Programs that ask before their tab closes. A name can end in "*", and "git rebase" means git with that command. Replaces the default list.
+---@field guard? string[] Programs that ask before their pane closes. A name can end in "*", and "git rebase" means git with that command. Replaces the default list.
+---@field panes? extilon.Panes
 ---@field keys? extilon.Keys
 ---@field fetch? extilon.Fetch
 
@@ -21,12 +22,27 @@
 ---@field shape? "block"|"underline"|"bar" Default "block".
 ---@field blink? boolean Default true.
 
+---@class extilon.Panes
+---@field dim? number How much panes without the focus fade, from 0 for not at all to 1. Default 0.2.
+
 ---Shortcuts such as "Ctrl+Shift+T". `false` switches one off.
 ---@class extilon.Keys
 ---@field new_tab? string|false Default "Ctrl+Shift+T".
----@field close_tab? string|false Default "Ctrl+Shift+W".
 ---@field next_tab? string|false Default "Ctrl+Tab".
 ---@field previous_tab? string|false Default "Ctrl+Shift+Tab".
+---@field split_right? string|false Default "Ctrl+Shift+D".
+---@field split_down? string|false Default "Ctrl+Shift+E".
+---@field focus_left? string|false Goes to the pane on the left. Default "Alt+Left". Like the next seven, it only does something in a tab with several panes. Elsewhere, programs get the key.
+---@field focus_right? string|false Default "Alt+Right".
+---@field focus_up? string|false Default "Alt+Up".
+---@field focus_down? string|false Default "Alt+Down".
+---@field resize_left? string|false Moves the divider beside the pane. Default "Alt+Shift+Left".
+---@field resize_right? string|false Default "Alt+Shift+Right".
+---@field resize_up? string|false Default "Alt+Shift+Up".
+---@field resize_down? string|false Default "Alt+Shift+Down".
+---@field zoom? string|false Lets the pane fill the tab, or ends that. Default "Ctrl+Shift+Z".
+---@field close_pane? string|false The last pane closes its tab. Default "Ctrl+Shift+W".
+---@field detach? string|false Closes the window. Its session keeps running. Default "Ctrl+Shift+Q".
 ---@field copy? string|false Default "Ctrl+Shift+C".
 ---@field paste? string|false Default "Ctrl+Shift+V".
 ---@field page_up? string|false Default "Shift+PgUp".
@@ -63,6 +79,7 @@
 ---@field cursor? string
 ---@field selection? string
 ---@field surface? string Background of the tab bar and menus.
+---@field border? string Lines between panes.
 ---@field muted? string Text that matters less.
 ---@field accent? string Marks the current tab.
 ---@field warning? string Warnings, and tabs in which a program runs as root.

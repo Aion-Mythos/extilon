@@ -48,6 +48,26 @@ Window {
         }
     }
 
+    function entry(text, action) {
+        return {
+            text: text,
+            action: () => {
+                window.closePopup();
+                action();
+            }
+        };
+    }
+
+    // What the menus offer for a pane.
+    function paneEntries(view) {
+        const entries = [entry("Split right", () => Mux.split(view.pane, true)), entry("Split down", () => Mux.split(view.pane, false))];
+        if (Mux.hasNeighbours(view.pane, Mux.revision))
+            entries.push(entry(view.pane === Mux.focus && Mux.zoomed ? "End zoom" : "Zoom", () => Mux.zoomPane(view.pane)));
+        entries.push(entry("Process tree", () => openPopup(processTree, view, popupAt)));
+        entries.push(entry(view.paused ? "Resume" : "Pause", () => view.togglePause()));
+        return entries;
+    }
+
     function warn(text, action) {
         popup.sourceComponent = warningPopup;
         popup.item.text = text;
@@ -151,6 +171,9 @@ Window {
     Item {
         id: area
 
+        // Width of a physical pixel.
+        readonly property real pixel: 1 / Screen.devicePixelRatio
+
         anchors {
             top: bar.bottom
             left: parent.left
@@ -166,7 +189,7 @@ Window {
             Terminal {
                 id: view
 
-                readonly property rect place: Mux.place(pane, area.width, area.height, 1 / Screen.devicePixelRatio, Mux.revision)
+                readonly property rect place: Mux.place(pane, area.width, area.height, area.pixel, Mux.revision)
 
                 x: place.x
                 y: place.y
@@ -176,6 +199,11 @@ Window {
                 onNotice: text => messages.show(text)
                 onMenuRequested: at => window.openPopup(terminalMenu, view, at)
             }
+        }
+
+        Dividers {
+            anchors.fill: parent
+            pixel: area.pixel
         }
 
         Banner {
@@ -218,26 +246,7 @@ Window {
 
         PopupMenu {
             at: window.popupAt
-            entries: [
-                {
-                    text: "Process tree",
-                    action: () => window.openPopup(processTree, window.popupView, window.popupAt)
-                },
-                {
-                    text: window.popupView?.paused ? "Resume" : "Pause",
-                    action: () => {
-                        window.popupView.togglePause();
-                        window.closePopup();
-                    }
-                },
-                {
-                    text: "Close",
-                    action: () => {
-                        window.closePopup();
-                        Mux.closeTab(window.popupTab);
-                    }
-                }
-            ]
+            entries: [...window.paneEntries(window.popupView), window.entry("Close", () => Mux.closeTab(window.popupTab))]
             onClosed: window.closePopup()
         }
     }
@@ -246,30 +255,10 @@ Window {
         id: terminalMenu
 
         PopupMenu {
+            readonly property Terminal view: window.popupView
+
             at: window.popupAt
-            entries: [
-                {
-                    text: "Copy",
-                    action: () => {
-                        window.popupView.copy();
-                        window.closePopup();
-                    }
-                },
-                {
-                    text: "Paste",
-                    action: () => {
-                        window.popupView.paste(false);
-                        window.closePopup();
-                    }
-                },
-                {
-                    text: "Show system info",
-                    action: () => {
-                        window.popupView.showFetch();
-                        window.closePopup();
-                    }
-                }
-            ]
+            entries: [window.entry("Copy", () => view.copy()), window.entry("Paste", () => view.paste(false)), window.entry("Show system info", () => view.showFetch()), ...window.paneEntries(view), window.entry("Close", () => Mux.closePane(view.pane))]
             onClosed: window.closePopup()
         }
     }
@@ -295,18 +284,15 @@ Window {
     // Shortcuts would otherwise act on the terminal behind an open popup.
     component Action: Shortcut {
         required property string name
+        property bool usable: true
 
         sequence: Settings.shortcut(name, Settings.revision)
-        enabled: sequence !== "" && popup.status === Loader.Null
+        enabled: usable && sequence !== "" && popup.status === Loader.Null
     }
 
     Action {
         name: "new_tab"
         onActivated: Mux.openTab()
-    }
-    Action {
-        name: "close_tab"
-        onActivated: Mux.closePane(Mux.focus)
     }
     Action {
         name: "next_tab"
@@ -315,6 +301,47 @@ Window {
     Action {
         name: "previous_tab"
         onActivated: window.cycle(-1)
+    }
+    Action {
+        name: "split_right"
+        onActivated: Mux.split(Mux.focus, true)
+    }
+    Action {
+        name: "split_down"
+        onActivated: Mux.split(Mux.focus, false)
+    }
+    Action {
+        name: "zoom"
+        onActivated: Mux.zoomPane(Mux.focus)
+    }
+    Action {
+        name: "close_pane"
+        onActivated: Mux.closePane(Mux.focus)
+    }
+    Action {
+        name: "detach"
+        onActivated: window.close()
+    }
+    Instantiator {
+        model: ["left", "right", "up", "down"]
+
+        // Programs get these keys while there is only one pane.
+        QtObject {
+            id: arrow
+
+            required property string modelData
+
+            readonly property Action focus: Action {
+                name: "focus_" + arrow.modelData
+                usable: Mux.several
+                onActivated: Mux.focusTowards(arrow.modelData)
+            }
+            readonly property Action resize: Action {
+                name: "resize_" + arrow.modelData
+                usable: Mux.several
+                onActivated: Mux.grow(arrow.modelData)
+            }
+        }
     }
     Action {
         name: "copy"
