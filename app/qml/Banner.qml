@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
-// One line of text across the terminal. Hidden while there is no text.
+// Text across the terminal, as high as it needs to be. Hidden while there is no text.
 Rectangle {
     id: banner
 
@@ -11,7 +11,7 @@ Rectangle {
     property color textColor
 
     width: parent.width
-    height: 26
+    height: (content.item?.implicitHeight ?? 0) + 10
     visible: text !== ""
     Accessible.role: Accessible.AlertMessage
     Accessible.name: text
@@ -19,6 +19,8 @@ Rectangle {
     // The first Text makes Qt list every font of the system, which would delay
     // the first frame. So there is none until it is needed.
     Loader {
+        id: content
+
         active: banner.visible
         anchors {
             fill: parent
@@ -30,7 +32,7 @@ Rectangle {
             color: banner.textColor
             verticalAlignment: Text.AlignVCenter
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap
             font.pixelSize: 13
         }
     }

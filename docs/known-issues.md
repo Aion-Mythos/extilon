@@ -3,6 +3,25 @@
 ## Not checked yet
 
 - Checked on Hyprland only, not on KDE Plasma.
+- Sessions, panes and layouts were checked in a compositor without a screen, not
+  yet in daily use on a real one.
+- The glow around a pane with a program that runs as root was not seen for real,
+  because the tests cannot become root.
+
+## Sessions and panes
+
+- Sessions end with the daemon: at a reboot, or if `extilon-mux` crashes.
+- Started by a systemd service, the daemon ends together with that service.
+- After an update, a new window refuses the old daemon if the protocol has
+  changed. Its sessions have to end first.
+- A session has one tab in front, one focus and one zoom, in every window that
+  shows it. A pane is as large as the smallest of these windows allows.
+- `extilon attach` with a typing mistake creates a session of that name.
+- The commands of a layout start before the window knows how large each pane is.
+  What they print in the first moment is wrapped again afterwards, so columns
+  such as those of `ls` can look broken.
+- In a narrow pane, text beside the fetch's logo is cut off, and stays so when
+  the pane grows. Ctrl+Shift+F shows it again.
 
 ## vttest
 

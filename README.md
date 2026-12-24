@@ -2,7 +2,8 @@
 
 A terminal emulator for Wayland, written in Rust with Qt Quick. It knows what
 runs in its tabs: how much a program uses, which ports it listens on, whether it
-runs as root, and whether closing the tab would break something.
+runs as root, and whether closing the tab would break something. The shells
+belong to a small daemon, so they keep running when the window closes.
 
 ## Build and install
 
@@ -14,12 +15,38 @@ On Arch Linux:
 
 The first build takes several minutes, most of it for the Qt bindings.
 
-    install -Dm755 target/release/extilon ~/.local/bin/extilon
+    install -Dm755 -t ~/.local/bin target/release/extilon target/release/extilon-mux
     install -Dm644 app/assets/extilon.desktop -t ~/.local/share/applications
     install -Dm644 app/assets/logo.svg ~/.local/share/icons/hicolor/scalable/apps/extilon.svg
 
 Extilon draws with Vulkan if there is a driver for the graphics card
 (`vulkan-intel`, `vulkan-radeon` or `nvidia-utils`), else with OpenGL.
+
+## Sessions, tabs and panes
+
+A session is a set of tabs, and a tab can be split into panes. Closing the window
+only detaches it: the next `extilon` shows the same session again, with its
+history and running programs. A session ends when its last shell does. Several
+windows can show different sessions, or the same one. The daemon, `extilon-mux`,
+starts by itself and ends with the last session. A reboot ends all of them.
+
+    extilon                 # the session left last, or a new one
+    extilon attach work     # the session "work", which is created if necessary
+    extilon ls
+    extilon kill work       # asks for --anyway if it would interrupt pacman
+    extilon layout dev      # opens the panes in ~/.config/extilon/layouts/dev.lua
+
+A layout is a pane, or a split with two or more panes or splits inside:
+
+```lua
+return {
+  split = "right", ratio = 0.6,
+  { cwd = "~/shop", command = "nvim ." },
+  { split = "down", { cwd = "~/shop", command = "npm run dev" }, {} },
+}
+```
+
+`keys = { layouts = { dev = "Ctrl+Alt+D" } }` in `init.lua` gives it a shortcut.
 
 ## Configuration
 
@@ -32,14 +59,20 @@ the terminal says what is wrong.
 
 | Key | Action |
 | --- | --- |
-| Ctrl+Shift+T, Ctrl+Shift+W | New tab, close tab |
+| Ctrl+Shift+T | New tab |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
+| Ctrl+Shift+D, Ctrl+Shift+E | Split right, split down |
+| Alt+Arrows | Go to another pane |
+| Alt+Shift+Arrows | Resize the pane, as dragging its edge does |
+| Ctrl+Shift+Z | Let the pane fill the tab, or end that |
+| Ctrl+Shift+W | Close the pane, and the tab with its last one |
+| Ctrl+Shift+Q | Close the window and leave the session running |
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |
 | Shift+PgUp, Shift+PgDown | Scroll |
 | Ctrl+Shift+F | Show the system information again |
 
-Hold Shift to select text in a program that uses the mouse. Right-click a tab
-for its process tree and to pause its program.
+Hold Shift to select text in a program that uses the mouse. Right-click a tab or
+a pane for its process tree and to pause its program.
 
 ## The code
 
@@ -48,16 +81,22 @@ for its process tree and to pause its program.
 | `pty` | Starts the shell and carries bytes both ways |
 | `core` | Understands escape sequences and keeps the grid; no Qt |
 | `layout` | The tree of panes in a tab; no Qt |
-| `proto` | The messages between the daemon and its windows (not used by the window yet) |
+| `proto` | The messages between the daemon and its windows |
+| `mux` | The daemon: owns the shells and a grid for each pane; no Qt |
 | `procwatch` | Reads `/proc` and `/sys`; no Qt |
-| `config` | Runs `init.lua` and checks it; no Qt |
+| `config` | Runs `init.lua` and layout files and checks them; no Qt |
 | `render` | Turns the grid into one draw call for the scene graph |
-| `app` | The window, tabs and menus, and everything that connects the rest |
+| `app` | The window and the commands |
 
 A key press goes from `app/qml/Terminal.qml` to `app/src/view.rs`, is encoded in
-`core/src/input`, and reaches the shell through `app/src/session.rs`. Output
-comes back through the reader thread in `session.rs` into
-`core/src/terminal`, and `render/src/painter.rs` draws it.
+`core/src/input`, and `app/src/client.rs` sends it to the daemon, where
+`mux/src/pane.rs` writes it to the shell. Output goes from there into a
+`core/src/terminal`. What changed on the screen (`mirror.rs`) is sent to every
+window that shows the pane, which applies it to a copy, and
+`render/src/painter.rs` draws that.
+
+`cargo run --release -p extilon-mux --example latency` measures what this way
+through the daemon costs.
 
 Known problems are in [docs/known-issues.md](docs/known-issues.md).
 

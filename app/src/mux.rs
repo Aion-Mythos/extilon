@@ -11,7 +11,7 @@ use extilon_config::load_layout;
 use extilon_layout::{Axis, Direction, Layout, Rect};
 use extilon_proto::{Named, PaneId, Session, Start, Tab, Target, ToDaemon};
 
-use crate::client::{Event, TabSummary, client, plain_shell};
+use crate::client::{Event, TabSummary, client};
 use crate::view::{addresses, describe};
 use crate::{desktop, settings};
 
@@ -375,8 +375,8 @@ impl ffi::Mux {
 
 /// Attaches to a session on a thread of its own, so that the shell and Qt
 /// start at the same time.
-pub(crate) fn attach(session: Named) {
-    thread::spawn(|| client().run(session, plain_shell()));
+pub(crate) fn attach(session: Named, start: Layout<Start>) {
+    thread::spawn(|| client().run(session, start));
 }
 
 /// Where a pane goes. A zoomed one fills the area, the others keep their place
