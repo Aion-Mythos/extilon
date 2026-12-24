@@ -149,13 +149,16 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    /// Kills the process at the end of a test, even a failed one.
+    /// Kills the process at the end of a test, even a failed one, along with
+    /// everything it started. Some of that is in groups of its own.
     struct Running(Child);
 
     impl Drop for Running {
         fn drop(&mut self) {
-            if let Some(group) = rustix::process::Pid::from_raw(self.0.id() as i32) {
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            for (_, process) in tree(self.0.id() as i32) {
+                if let Some(pid) = rustix::process::Pid::from_raw(process.pid) {
+                    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                }
             }
             let _ = self.0.wait();
         }

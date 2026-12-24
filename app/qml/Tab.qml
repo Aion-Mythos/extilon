@@ -52,72 +52,17 @@ Rectangle {
         color: Settings.accent
     }
 
-    Row {
+    Details {
         id: details
 
         anchors {
             right: close.left
             verticalCenter: parent.verticalCenter
         }
-        spacing: 6
-
-        Text {
-            visible: tab.info?.paused ?? false
-            text: "Paused"
-            color: Settings.warning
-            font.pixelSize: 11
-            font.bold: true
-        }
-
         // Only the current tab is measured, so other tabs have no numbers.
-        Text {
-            visible: tab.current && text && !tab.info.paused
-            text: tab.info?.meter ?? ""
-            color: Settings.muted
-            font.pixelSize: 11
-        }
-
-        Repeater {
-            // More would leave no room for the title.
-            model: tab.info?.ports.slice(0, 2)
-
-            Rectangle {
-                id: chip
-
-                required property string modelData
-
-                width: address.width + 12
-                height: 18
-                radius: 9
-                anchors.verticalCenter: parent.verticalCenter
-                color: Qt.alpha(Settings.accent, link.containsMouse ? 0.35 : 0.18)
-                Accessible.role: Accessible.Link
-                Accessible.name: "Open " + modelData
-                Accessible.onPressAction: link.open()
-
-                Text {
-                    id: address
-
-                    anchors.centerIn: parent
-                    text: chip.modelData
-                    color: Settings.accent
-                    font.pixelSize: 11
-                }
-
-                MouseArea {
-                    id: link
-
-                    function open() {
-                        Qt.openUrlExternally("http://" + chip.modelData);
-                    }
-
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: open()
-                }
-            }
-        }
+        meter: tab.current ? tab.info?.meter ?? "" : ""
+        ports: tab.info?.ports ?? []
+        paused: tab.info?.paused ?? false
     }
 
     Text {

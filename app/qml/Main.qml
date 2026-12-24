@@ -23,9 +23,9 @@ Window {
     // `count` makes QML look again when there is another pane.
     function viewOf(pane, count) {
         for (let i = 0; i < count; i++) {
-            const view = views.itemAt(i) as Terminal;
-            if (view?.pane === pane)
-                return view;
+            const frame = views.itemAt(i) as Pane;
+            if (frame?.pane === pane)
+                return frame.view;
         }
         return null;
     }
@@ -36,7 +36,7 @@ Window {
         for (let i = panes.count - 1; i >= 0; i--) {
             if (Mux.panes.includes(panes.get(i).pane))
                 continue;
-            if (popupView && popupView === views.itemAt(i))
+            if (popupView && popupView === (views.itemAt(i) as Pane)?.view)
                 closePopup();
             panes.remove(i);
         }
@@ -100,7 +100,11 @@ Window {
     color: Settings.background
     title: currentView?.title ?? "Extilon"
     onFrameSwapped: started = true
-    onCurrentViewChanged: currentView?.forceActiveFocus()
+    onCurrentViewChanged: {
+        // An open popup keeps the keyboard, and gives it back when it closes.
+        if (popup.status === Loader.Null)
+            currentView?.forceActiveFocus();
+    }
     Component.onCompleted: {
         Settings.start();
         Mux.start();
@@ -186,8 +190,8 @@ Window {
 
             model: panes
 
-            Terminal {
-                id: view
+            Pane {
+                id: frame
 
                 readonly property rect place: Mux.place(pane, area.width, area.height, area.pixel, Mux.revision)
 
@@ -197,7 +201,7 @@ Window {
                 height: place.height
                 visible: Mux.isShown(pane, Mux.revision)
                 onNotice: text => messages.show(text)
-                onMenuRequested: at => window.openPopup(terminalMenu, view, at)
+                onMenuRequested: at => window.openPopup(terminalMenu, frame.view, at)
             }
         }
 
