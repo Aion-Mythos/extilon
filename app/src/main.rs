@@ -16,6 +16,8 @@ mod worker;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 fn main() {
+    extilon_render::warm_up_fonts();
+    std::thread::spawn(desktop::has_vulkan);
     if let Err(error) = extilon_config::install_defaults(&extilon_config::directory()) {
         eprintln!("extilon: cannot write an example configuration: {error}");
     }
@@ -27,8 +29,7 @@ fn main() {
         view::set_first_session(session);
     }
 
-    desktop::use_full_colors();
-    let mut app = QGuiApplication::new();
+    let mut app = desktop::new_application();
     if let Some(mut app) = app.as_mut() {
         app.as_mut().set_application_name(&QString::from("Extilon"));
     }

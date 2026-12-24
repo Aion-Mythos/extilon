@@ -14,6 +14,8 @@ use extilon_core::terminal::Terminal;
 use extilon_procwatch::System;
 use extilon_render::Logo;
 
+use crate::desktop;
+
 /// Where the renderer finds the logo of Extilon.
 const BUILTIN_LOGO: &str = ":/extilon/logo.png";
 /// Drawn instead of the picture if there is none, or it cannot be loaded.
@@ -183,6 +185,7 @@ fn renderer() -> String {
     let backend = match (&*variable("QT_QUICK_BACKEND"), &*variable("QSG_RHI_BACKEND")) {
         ("software", _) => "software",
         (_, "vulkan") => "Vulkan",
+        (_, "") if desktop::has_vulkan() => "Vulkan",
         _ => "OpenGL",
     };
     format!("Qt Quick, {backend}")

@@ -14,6 +14,8 @@ Window {
     property point popupAt
     // The user has seen the warning and wants to close the window anyway.
     property bool closeConfirmed: false
+    // The first frame is on the screen.
+    property bool started: false
 
     function openTab() {
         tabs.append({
@@ -81,6 +83,7 @@ Window {
     visible: true
     color: Settings.background
     title: currentView?.title || "Extilon"
+    onFrameSwapped: started = true
     onCurrentViewChanged: currentView?.forceActiveFocus()
     onClosing: close => {
         if (closeConfirmed)
@@ -108,20 +111,27 @@ Window {
         id: tabs
     }
 
-    TabBar {
+    Rectangle {
         id: bar
 
-        anchors {
-            top: parent.top
-            left: parent.left
-            right: parent.right
+        width: parent.width
+        height: 34
+        color: Settings.surface
+
+        // The tabs have to wait for the first frame, because looking up their
+        // font takes longer than everything else in it.
+        Loader {
+            anchors.fill: parent
+            active: window.started
+            sourceComponent: TabBar {
+                terminals: views
+                current: window.current
+                onSelected: index => window.current = index
+                onOpened: window.openTab()
+                onClosed: view => window.requestClose(view)
+                onMenuRequested: (view, at) => window.openPopup(tabMenu, view, at)
+            }
         }
-        views: views
-        current: window.current
-        onSelected: index => window.current = index
-        onOpened: window.openTab()
-        onClosed: view => window.requestClose(view)
-        onMenuRequested: (view, at) => window.openPopup(tabMenu, view, at)
     }
 
     Item {

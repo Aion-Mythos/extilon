@@ -63,14 +63,14 @@ mod ffi {
         #[qinvokable]
         fn start(self: Pin<&mut Self>, first: bool);
 
-        /// Applies changed settings. Has to be followed by `relayout`.
+        /// Applies changed settings.
         #[qinvokable]
         fn apply_settings(self: Pin<&mut Self>);
 
         /// Fits the grid to the item, which has `scale` physical pixels per
-        /// logical one.
-        #[qinvokable]
-        fn relayout(self: Pin<&mut Self>, width: f64, height: f64, scale: f64);
+        /// logical one. Called by the base class before a frame.
+        #[cxx_override]
+        fn fit(self: Pin<&mut Self>, width: f64, height: f64, scale: f64);
 
         /// The shell and everything it started have ended.
         #[qsignal]
@@ -245,7 +245,10 @@ impl ffi::TerminalView {
             session.configure(&config);
         }
         self.as_mut().painter().set_logo(fetch::logo(&config));
-        self.set_padding(config.padding);
+        self.as_mut().set_padding(config.padding);
+        // Another font or padding also changes how many cells there are.
+        let item: Pin<&mut GridItem> = self.upcast_pin();
+        item.request_fit();
     }
 
     fn set_padding(self: Pin<&mut Self>, padding: f32) {
@@ -273,7 +276,7 @@ impl ffi::TerminalView {
         }
     }
 
-    fn relayout(mut self: Pin<&mut Self>, width: f64, height: f64, scale: f64) {
+    fn fit(mut self: Pin<&mut Self>, width: f64, height: f64, scale: f64) {
         // Points are 1/72 inch, and Wayland defines an inch as 96 pixels.
         let font = &settings::current().font;
         let size_px = (font.size * 96.0 / 72.0 * scale).round() as u32;

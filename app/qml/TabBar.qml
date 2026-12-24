@@ -3,10 +3,10 @@ import QtQuick
 import org.extilon
 
 // The row of tabs, with a button for a new one at its end.
-Rectangle {
+Item {
     id: bar
 
-    required property Repeater views
+    required property Repeater terminals
     required property int current
 
     signal selected(int index)
@@ -14,16 +14,13 @@ Rectangle {
     signal closed(TerminalView view)
     signal menuRequested(TerminalView view, point at)
 
-    implicitHeight: 34
-    color: Settings.surface
-
     Row {
         id: row
 
         height: parent.height
 
         Repeater {
-            model: bar.views.count
+            model: bar.terminals.count
 
             Tab {
                 id: tab
@@ -31,10 +28,10 @@ Rectangle {
                 required property int index
 
                 // Asks for the count so that QML looks again when a tab closes.
-                view: bar.views.count > index ? bar.views.itemAt(index) as TerminalView : null
+                view: bar.terminals.count > index ? bar.terminals.itemAt(index) as TerminalView : null
                 current: index === bar.current
                 height: row.height
-                width: Math.min(320, (bar.width - add.width) / bar.views.count)
+                width: Math.min(320, (bar.width - add.width) / bar.terminals.count)
                 onSelected: bar.selected(index)
                 onClosed: bar.closed(view)
                 onMenuRequested: at => bar.menuRequested(view, tab.mapToItem(null, at))

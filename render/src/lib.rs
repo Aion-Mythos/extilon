@@ -21,3 +21,11 @@ mod pixels;
 pub use bridge::GridItem;
 pub use fonts::Metrics;
 pub use painter::{Logo, Painter, SharedTerminal, View};
+
+/// Reads the font configuration, which takes a while, on another thread.
+///
+/// Everything also works without this call, but starts later. Call it first in
+/// `main`.
+pub fn warm_up_fonts() {
+    std::thread::spawn(fontconfig::warm_up);
+}

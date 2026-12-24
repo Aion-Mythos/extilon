@@ -9,7 +9,7 @@ runs as root, and whether closing the tab would break something.
 On Arch Linux:
 
     sudo pacman -S --needed rust qt6-base qt6-declarative qt6-wayland qt6-svg \
-        qt6-shadertools luajit freetype2 harfbuzz fontconfig lld ttf-jetbrains-mono
+        qt6-shadertools vulkan-headers luajit freetype2 harfbuzz fontconfig ttf-jetbrains-mono
     cargo build --release
 
 The first build takes several minutes, most of it for the Qt bindings.
@@ -17,6 +17,9 @@ The first build takes several minutes, most of it for the Qt bindings.
     install -Dm755 target/release/extilon ~/.local/bin/extilon
     install -Dm644 app/assets/extilon.desktop -t ~/.local/share/applications
     install -Dm644 app/assets/logo.svg ~/.local/share/icons/hicolor/scalable/apps/extilon.svg
+
+Extilon draws with Vulkan if there is a driver for the graphics card
+(`vulkan-intel`, `vulkan-radeon` or `nvidia-utils`), else with OpenGL.
 
 ## Configuration
 

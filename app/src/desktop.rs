@@ -7,12 +7,16 @@ mod ffi {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
 
+        include!("cxx-qt-lib/qguiapplication.h");
+        type QGuiApplication = cxx_qt_lib::QGuiApplication;
+
         include!("desktop.h");
-        fn use_full_colors();
+        fn has_vulkan() -> bool;
+        fn new_application() -> UniquePtr<QGuiApplication>;
         fn set_clipboard(text: &QString, primary: bool);
         fn clipboard(primary: bool) -> QString;
         fn open_url(url: &QString);
     }
 }
 
-pub(crate) use ffi::{clipboard, open_url, set_clipboard, use_full_colors};
+pub(crate) use ffi::{clipboard, has_vulkan, new_application, open_url, set_clipboard};

@@ -125,6 +125,12 @@ pub(crate) fn resolve_family(family: &str) -> Option<String> {
         })
 }
 
+/// Reads the configuration and the cache of fontconfig, which every later
+/// call, and Qt as well, then finds in memory.
+pub(crate) fn warm_up() {
+    resolve_family("monospace");
+}
+
 /// The file for a family and style.
 pub(crate) fn find(query: Query) -> Option<FontFile> {
     Pattern::new(query, None)?.best_match()?.file()

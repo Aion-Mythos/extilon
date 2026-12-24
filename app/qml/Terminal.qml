@@ -11,16 +11,7 @@ TerminalView {
 
     signal menuRequested(point at)
 
-    // Width and height usually change together. This way the shell only sees
-    // the final size, and redraws its prompt once.
-    function fit() {
-        relayout(width, height, Screen.devicePixelRatio);
-    }
-
     focus: true
-    onWidthChanged: Qt.callLater(fit)
-    onHeightChanged: Qt.callLater(fit)
-    Screen.onDevicePixelRatioChanged: Qt.callLater(fit)
     Component.onCompleted: start(firstTab)
 
     // `active` is false while another window has the keyboard.
@@ -45,7 +36,6 @@ TerminalView {
 
         function onRevisionChanged() {
             view.applySettings();
-            view.fit();
         }
     }
 

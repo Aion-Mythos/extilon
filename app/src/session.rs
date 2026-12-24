@@ -9,6 +9,7 @@
 //! Writing has a thread of its own because it can block: a program that does
 //! not read its input must not freeze the window. Nothing here knows about Qt.
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -72,7 +73,11 @@ pub(crate) struct Session {
 impl Session {
     /// Starts the user's shell in `cwd`, or in the directory of this process.
     pub(crate) fn start(cwd: Option<&Path>, config: &Config) -> io::Result<Self> {
-        let pty = Pty::spawn(default_shell().as_os_str(), cwd, FIRST_SIZE)?;
+        Self::start_program(default_shell().as_os_str(), cwd, config)
+    }
+
+    fn start_program(program: &OsStr, cwd: Option<&Path>, config: &Config) -> io::Result<Self> {
+        let pty = Pty::spawn(program, cwd, FIRST_SIZE)?;
         let (rows, cols) = (FIRST_SIZE.rows.into(), FIRST_SIZE.cols.into());
         let mut terminal = Terminal::new(rows, cols, config.scrollback);
         // Programs may ask for the colours before the window is there.
@@ -314,6 +319,11 @@ mod tests {
         false
     }
 
+    /// A plain shell, because the user's own one may do anything at its start.
+    fn start(cwd: Option<&Path>) -> Session {
+        Session::start_program("/bin/sh".as_ref(), cwd, &Config::default()).expect("shell starts")
+    }
+
     fn screen(session: &Session) -> String {
         let terminal = session.terminal();
         let mut text = String::new();
@@ -325,8 +335,7 @@ mod tests {
 
     #[test]
     fn a_shell_runs_answers_queries_and_exits() {
-        let mut session =
-            Session::start(Some(Path::new("/")), &Config::default()).expect("shell starts");
+        let mut session = start(Some(Path::new("/")));
         let (sender, woken) = mpsc::channel();
         session.set_waker(move || {
             let _ = sender.send(());
@@ -336,13 +345,13 @@ mod tests {
         session.write(b"echo $((40+2))-$(stty size | tr ' ' x)\n".to_vec());
         assert!(wait_for(|| screen(&session).contains("42-30x100")), "{}", screen(&session));
         assert!(woken.try_recv().is_ok());
-        session.write(b"\x03exit\n".to_vec());
+        session.write(b"exit\n".to_vec());
         assert!(wait_for(|| session.has_exited()));
     }
 
     #[test]
     fn a_paused_program_stands_still_and_the_shell_does_not_notice() {
-        let mut session = Session::start(None, &Config::default()).expect("shell starts");
+        let mut session = start(None);
         session.resize(40, 200, (10, 20));
         let shell = session.pty.foreground_pgid();
         session.write(
@@ -365,7 +374,7 @@ mod tests {
 
     #[test]
     fn the_fetch_appears_above_the_prompt() {
-        let session = Session::start(None, &Config::default()).expect("shell starts");
+        let session = start(None);
         session.show_fetch(Arc::new(Config::default()));
         assert!(wait_for(|| screen(&session).contains("Kernel")), "{}", screen(&session));
     }

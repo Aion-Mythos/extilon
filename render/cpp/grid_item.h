@@ -22,6 +22,13 @@ public:
     /// Asks Qt to draw a new frame. Many calls still give one frame.
     void request_frame() { update(); }
 
+    /// Asks for a call of `fit` before the next frame.
+    void request_fit() { polish(); }
+
+    /// Called right before a frame if the size may have changed, however often
+    /// it did. `scale` is the number of physical pixels per logical one.
+    virtual void fit(double width, double height, double scale);
+
     /// Called with text from an input method: what is finished, and what is
     /// still being composed.
     virtual void composed(const QString &commit, const QString &preedit);
@@ -29,6 +36,9 @@ public:
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 protected:
+    void geometryChange(const QRectF &now, const QRectF &before) override;
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
+    void updatePolish() override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *data) override;
 

@@ -157,6 +157,27 @@ GridItem::GridItem(QObject *parent) : QQuickItem(qobject_cast<QQuickItem *>(pare
 
 GridItem::~GridItem() = default;
 
+void GridItem::fit(double, double, double) { }
+
+void GridItem::geometryChange(const QRectF &now, const QRectF &before)
+{
+    QQuickItem::geometryChange(now, before);
+    polish();
+}
+
+void GridItem::itemChange(ItemChange change, const ItemChangeData &data)
+{
+    QQuickItem::itemChange(change, data);
+    if (change == ItemDevicePixelRatioHasChanged)
+        polish();
+}
+
+void GridItem::updatePolish()
+{
+    if (window())
+        fit(width(), height(), window()->effectiveDevicePixelRatio());
+}
+
 void GridItem::composed(const QString &, const QString &) { }
 
 void GridItem::inputMethodEvent(QInputMethodEvent *event)

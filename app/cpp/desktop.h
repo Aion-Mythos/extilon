@@ -2,9 +2,16 @@
 #pragma once
 
 #include <QtCore/QString>
+#include <QtGui/QGuiApplication>
 
-/// Asks for 8 bits per colour. Has to come before the application object.
-void use_full_colors();
+#include <memory>
+
+/// Whether a graphics card can be used through Vulkan. The first call takes a
+/// moment, because it loads the driver. Can be called on any thread.
+bool has_vulkan();
+
+/// Starts Qt. There can be only one application object.
+std::unique_ptr<QGuiApplication> new_application();
 
 /// Puts text on the clipboard, or on the primary selection, which is what the
 /// middle mouse button pastes.
