@@ -2,8 +2,6 @@
 
 ## Not checked yet
 
-- nvim, yazi and less were not installed. btop, htop, vim and `git log` (with
-  `more` as its pager) were checked by hand.
 - Checked on Hyprland only, not on KDE Plasma.
 
 ## vttest
@@ -50,6 +48,8 @@ The other menus were not run. Menu 4 needs lines of double size, see below.
 
 ## Drawing
 
+- Pictures from programs (the kitty and Sixel protocols) are not shown, so yazi's
+  preview of an image stays empty.
 - Double, dashed and diagonal box lines come from the font, so they may not
   join up perfectly.
 - The whole glyph texture is uploaded again when a new character appears.

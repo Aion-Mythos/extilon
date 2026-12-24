@@ -445,6 +445,12 @@ impl ffi::TerminalView {
         (row.min(terminal.rows() - 1), col.min(terminal.cols() - 1))
     }
 
+    /// Whether the program reads the mouse itself. Shift keeps it for Extilon.
+    fn program_takes_mouse(&self, mods: Mods) -> bool {
+        let Some(session) = &self.session else { return false };
+        session.terminal().modes().mouse != MouseMode::Off && !mods.contains(Mods::SHIFT)
+    }
+
     /// Offers a mouse event to the program. Returns false if the program does
     /// not use the mouse, or if Shift is held to select text regardless.
     fn report_mouse(
@@ -454,11 +460,11 @@ impl ffi::TerminalView {
         (row, col): (usize, usize),
         mods: Mods,
     ) -> bool {
-        let Some(session) = &self.session else { return false };
-        let modes = session.terminal().modes().clone();
-        if modes.mouse == MouseMode::Off || mods.contains(Mods::SHIFT) {
+        if !self.program_takes_mouse(mods) {
             return false;
         }
+        let Some(session) = &self.session else { return false };
+        let modes = session.terminal().modes().clone();
         session.write(encode_mouse(MouseEvent { kind, button, mods, row, col }, &modes));
         true
     }
@@ -577,9 +583,12 @@ impl ffi::TerminalView {
     fn wheel(mut self: Pin<&mut Self>, x: f64, y: f64, dx: i32, dy: i32, modifiers: i32) {
         let at = self.as_mut().cell_at(x, y);
         let mods = keymap::mods(modifiers);
+        // Programs scroll several rows for each step they are told about, so
+        // they get one step per notch.
+        let steps_per_notch = if self.program_takes_mouse(mods) { 1 } else { WHEEL_ROWS };
+        let unit = WHEEL_NOTCH / steps_per_notch;
         let mut rust = self.as_mut().rust_mut();
         // Touchpads send many small steps, so what is left over is kept.
-        let unit = WHEEL_NOTCH / WHEEL_ROWS;
         rust.wheel_rest.0 += dx;
         rust.wheel_rest.1 += dy;
         let (cols, rows) = (rust.wheel_rest.0 / unit, rust.wheel_rest.1 / unit);
