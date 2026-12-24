@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Extilon, a terminal emulator for Wayland.
 //!
-//! `main` starts the first shell, then Qt. Everything after that is driven by
-//! the window in `qml/Main.qml`, whose tabs are `TerminalView`s (`view.rs`)
-//! that each own a shell (`session.rs`).
+//! The shells belong to the daemon `extilon-mux`. `main` connects to it
+//! (`client.rs`) and starts Qt. Everything after that is driven by the window
+//! in `qml/Main.qml`, which asks `Mux` (`mux.rs`) for the tabs and panes, and
+//! shows each pane in a `TerminalView` (`view.rs`).
 
+mod client;
 mod desktop;
 mod fetch;
 mod keymap;
-mod session;
+mod mux;
 mod settings;
 mod view;
-mod worker;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
+use extilon_proto::Named;
 
 fn main() {
     extilon_render::warm_up_fonts();
@@ -23,11 +25,8 @@ fn main() {
     }
     settings::load();
 
-    // The shell needs about as long to start as Qt does, so both start at
-    // once. If it fails, the view tries again and reports the error.
-    if let Ok(session) = view::start_session(true) {
-        view::set_first_session(session);
-    }
+    // The shell needs about as long to start as Qt does, so both start at once.
+    mux::attach(Named::Any);
 
     let mut app = desktop::new_application();
     if let Some(mut app) = app.as_mut() {

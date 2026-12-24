@@ -7,12 +7,12 @@ import org.extilon
 TerminalView {
     id: view
 
-    required property bool firstTab
+    required property int pane
 
     signal menuRequested(point at)
 
     focus: true
-    Component.onCompleted: start(firstTab)
+    Component.onCompleted: start(pane)
 
     // `active` is false while another window has the keyboard.
     readonly property bool hasKeyboard: activeFocus && Window.active
@@ -37,15 +37,6 @@ TerminalView {
         function onRevisionChanged() {
             view.applySettings();
         }
-    }
-
-    // Tabs that nobody looks at are not measured.
-    Timer {
-        interval: 1000
-        repeat: true
-        triggeredOnStart: true
-        running: view.treeOpen || view.visible && view.Window.visibility !== Window.Minimized && view.Window.visibility !== Window.Hidden
-        onTriggered: view.poll()
     }
 
     Timer {
@@ -80,6 +71,7 @@ TerminalView {
             lastPress = Date.now();
             lastPlace = Qt.point(mouse.x, mouse.y);
             view.forceActiveFocus();
+            Mux.focusPane(view.pane);
             // Programs that use the mouse get the right button as well.
             if (!view.mousePress(mouse.x, mouse.y, mouse.button, mouse.modifiers, clicks) && mouse.button === Qt.RightButton)
                 view.menuRequested(mapToItem(null, mouse.x, mouse.y));

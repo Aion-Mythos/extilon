@@ -4,13 +4,15 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import org.extilon
 
-// One tab: the title, what its program uses, and the ports it listens on.
+// One tab: the title of its pane in focus, and what all of its panes together
+// use and listen on.
 Rectangle {
     id: tab
 
-    required property TerminalView view
+    // From `Mux.tabs`. Undefined for a moment while a tab closes.
+    required property var info
     required property bool current
-    readonly property string title: view?.title || view?.program || "Shell"
+    readonly property string title: info?.title ?? ""
 
     signal selected
     signal closed
@@ -18,10 +20,10 @@ Rectangle {
 
     color: current ? Settings.background : mouse.containsMouse ? Qt.alpha(Settings.background, 0.5) : "transparent"
     // The root glow. It stays visible on tabs in the background.
-    border.width: view?.root ? 2 : 0
+    border.width: info?.root ? 2 : 0
     border.color: Settings.warning
     Accessible.role: Accessible.PageTab
-    Accessible.name: title + (view?.root ? ", runs as root" : "") + (view?.paused ? ", paused" : "")
+    Accessible.name: title + (info?.root ? ", runs as root" : "") + (info?.paused ? ", paused" : "")
     Accessible.selected: current
     Accessible.onPressAction: selected()
 
@@ -44,7 +46,7 @@ Rectangle {
     }
 
     Rectangle {
-        visible: tab.current && !tab.view?.root
+        visible: tab.current && !tab.info?.root
         width: parent.width
         height: 2
         color: Settings.accent
@@ -60,7 +62,7 @@ Rectangle {
         spacing: 6
 
         Text {
-            visible: tab.view?.paused ?? false
+            visible: tab.info?.paused ?? false
             text: "Paused"
             color: Settings.warning
             font.pixelSize: 11
@@ -69,15 +71,15 @@ Rectangle {
 
         // Only the current tab is measured, so other tabs have no numbers.
         Text {
-            visible: tab.current && text && !tab.view.paused
-            text: tab.view?.meter ?? ""
+            visible: tab.current && text && !tab.info.paused
+            text: tab.info?.meter ?? ""
             color: Settings.muted
             font.pixelSize: 11
         }
 
         Repeater {
             // More would leave no room for the title.
-            model: tab.view?.ports.slice(0, 2)
+            model: tab.info?.ports.slice(0, 2)
 
             Rectangle {
                 id: chip
@@ -91,7 +93,7 @@ Rectangle {
                 color: Qt.alpha(Settings.accent, link.containsMouse ? 0.35 : 0.18)
                 Accessible.role: Accessible.Link
                 Accessible.name: "Open " + modelData
-                Accessible.onPressAction: tab.view.openPort(modelData)
+                Accessible.onPressAction: link.open()
 
                 Text {
                     id: address
@@ -105,10 +107,14 @@ Rectangle {
                 MouseArea {
                     id: link
 
+                    function open() {
+                        Qt.openUrlExternally("http://" + chip.modelData);
+                    }
+
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: tab.view.openPort(chip.modelData)
+                    onClicked: open()
                 }
             }
         }

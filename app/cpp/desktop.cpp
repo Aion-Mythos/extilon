@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "desktop.h"
 
-#include <QtCore/QUrl>
 #include <QtGui/QClipboard>
-#include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QSurfaceFormat>
 #include <QtGui/QVulkanInstance>
@@ -210,9 +208,4 @@ void set_clipboard(const QString &text, bool primary)
 QString clipboard(bool primary)
 {
     return QGuiApplication::clipboard()->text(mode(primary));
-}
-
-void open_url(const QString &url)
-{
-    QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
 }

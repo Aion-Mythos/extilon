@@ -2,58 +2,50 @@
 import QtQuick
 import org.extilon
 
-// The window: a bar of tabs, the terminal of the current tab, and at most one
+// The window: a bar of tabs, the panes of the current tab, and at most one
 // popup (a menu, the process tree or a warning) on top.
+//
+// Which tabs and panes there are is up to `Mux`. Everything here only asks it
+// for changes, and shows the result once it arrives.
 Window {
     id: window
 
-    property int current: 0
-    readonly property TerminalView currentView: views.count > current ? views.itemAt(current) as TerminalView : null
-    // The tab that the open popup is about.
-    property TerminalView popupView: null
+    // The pane that gets the keys.
+    readonly property Terminal currentView: viewOf(Mux.focus, views.count)
+    // The pane that the open popup is about.
+    property Terminal popupView: null
+    // The tab that the open menu is about.
+    property int popupTab: 0
     property point popupAt
-    // The user has seen the warning and wants to close the window anyway.
-    property bool closeConfirmed: false
     // The first frame is on the screen.
     property bool started: false
 
-    function openTab() {
-        tabs.append({
-            first: false
-        });
-        current = tabs.count - 1;
-    }
-
-    function indexOf(view) {
-        for (let i = 0; i < views.count; i++) {
-            if (views.itemAt(i) === view)
-                return i;
+    // `count` makes QML look again when there is another pane.
+    function viewOf(pane, count) {
+        for (let i = 0; i < count; i++) {
+            const view = views.itemAt(i) as Terminal;
+            if (view?.pane === pane)
+                return view;
         }
-        return -1;
+        return null;
     }
 
-    function closeTab(view) {
-        const index = indexOf(view);
-        if (index < 0)
-            return;
-        if (tabs.count === 1) {
-            window.close();
-            return;
+    // Only adds and removes what is different, because a new view of a pane
+    // would forget its selection and where it was scrolled to.
+    function syncPanes() {
+        for (let i = panes.count - 1; i >= 0; i--) {
+            if (Mux.panes.includes(panes.get(i).pane))
+                continue;
+            if (popupView && popupView === views.itemAt(i))
+                closePopup();
+            panes.remove(i);
         }
-        if (popupView === view)
-            closePopup();
-        tabs.remove(index);
-        if (current > index || current === tabs.count)
-            current--;
-    }
-
-    // Closes a tab, but asks first if that would interrupt something.
-    function requestClose(view) {
-        const risk = view.closeRisk();
-        if (risk)
-            warn(risk, () => closeTab(view));
-        else
-            closeTab(view);
+        for (const pane of Mux.panes) {
+            if (!viewOf(pane, views.count))
+                panes.append({
+                    pane: pane
+                });
+        }
     }
 
     function warn(text, action) {
@@ -75,40 +67,63 @@ Window {
     }
 
     function cycle(step) {
-        current = (current + step + tabs.count) % tabs.count;
+        Mux.selectTab((Mux.current + step + Mux.tabs.length) % Mux.tabs.length);
+    }
+
+    function measure() {
+        Mux.measure(popupView?.treeOpen ? popupView.pane : 0);
     }
 
     width: 960
     height: 640
     visible: true
     color: Settings.background
-    title: currentView?.title || "Extilon"
+    title: currentView?.title ?? "Extilon"
     onFrameSwapped: started = true
     onCurrentViewChanged: currentView?.forceActiveFocus()
-    onClosing: close => {
-        if (closeConfirmed)
-            return;
-        const risks = [];
-        for (let i = 0; i < views.count; i++)
-            risks.push((views.itemAt(i) as TerminalView).closeRisk());
-        const risk = risks.filter(text => text).join(", ");
-        if (risk) {
-            close.accepted = false;
-            warn(risk, () => {
-                closeConfirmed = true;
-                window.close();
-            });
-        }
-    }
     Component.onCompleted: {
         Settings.start();
-        tabs.append({
-            first: true
-        });
+        Mux.start();
+    }
+
+    Connections {
+        target: Mux
+
+        function onPanesChanged() {
+            window.syncPanes();
+        }
+        function onFocusChanged() {
+            window.measure();
+        }
+        function onEnded() {
+            window.close();
+        }
+        function onRisky(reason) {
+            window.warn(reason, () => Mux.closeAnyway());
+        }
+        function onNotice(text) {
+            messages.show(text);
+        }
+    }
+
+    Connections {
+        target: Settings
+
+        function onRevisionChanged() {
+            Mux.applySettings();
+        }
+    }
+
+    // Tabs that nobody looks at are not measured.
+    Timer {
+        interval: 1000
+        repeat: true
+        running: window.visibility !== Window.Minimized && window.visibility !== Window.Hidden
+        onTriggered: window.measure()
     }
 
     ListModel {
-        id: tabs
+        id: panes
     }
 
     Rectangle {
@@ -124,12 +139,11 @@ Window {
             anchors.fill: parent
             active: window.started
             sourceComponent: TabBar {
-                terminals: views
-                current: window.current
-                onSelected: index => window.current = index
-                onOpened: window.openTab()
-                onClosed: view => window.requestClose(view)
-                onMenuRequested: (view, at) => window.openPopup(tabMenu, view, at)
+                onMenuRequested: (index, at) => {
+                    const view = window.viewOf(Mux.tabs[index].focus, views.count);
+                    window.popupTab = index;
+                    window.openPopup(tabMenu, view, at);
+                }
             }
         }
     }
@@ -147,18 +161,18 @@ Window {
         Repeater {
             id: views
 
-            model: tabs
+            model: panes
 
             Terminal {
                 id: view
 
-                required property int index
-                required property bool first
+                readonly property rect place: Mux.place(pane, area.width, area.height, 1 / Screen.devicePixelRatio, Mux.revision)
 
-                firstTab: first
-                anchors.fill: parent
-                visible: index === window.current
-                onExited: window.closeTab(view)
+                x: place.x
+                y: place.y
+                width: place.width
+                height: place.height
+                visible: Mux.isShown(pane, Mux.revision)
                 onNotice: text => messages.show(text)
                 onMenuRequested: at => window.openPopup(terminalMenu, view, at)
             }
@@ -186,7 +200,7 @@ Window {
 
         Banner {
             anchors.top: parent.top
-            text: Settings.error ? "Configuration: " + Settings.error : ""
+            text: Mux.error || (Settings.error ? "Configuration: " + Settings.error : "")
             color: Settings.warning
             textColor: Settings.background
         }
@@ -219,9 +233,8 @@ Window {
                 {
                     text: "Close",
                     action: () => {
-                        const view = window.popupView;
                         window.closePopup();
-                        window.requestClose(view);
+                        Mux.closeTab(window.popupTab);
                     }
                 }
             ]
@@ -289,11 +302,11 @@ Window {
 
     Action {
         name: "new_tab"
-        onActivated: window.openTab()
+        onActivated: Mux.openTab()
     }
     Action {
         name: "close_tab"
-        onActivated: window.requestClose(window.currentView)
+        onActivated: Mux.closePane(Mux.focus)
     }
     Action {
         name: "next_tab"
@@ -305,22 +318,22 @@ Window {
     }
     Action {
         name: "copy"
-        onActivated: window.currentView.copy()
+        onActivated: window.currentView?.copy()
     }
     Action {
         name: "paste"
-        onActivated: window.currentView.paste(false)
+        onActivated: window.currentView?.paste(false)
     }
     Action {
         name: "page_up"
-        onActivated: window.currentView.scrollPages(1)
+        onActivated: window.currentView?.scrollPages(1)
     }
     Action {
         name: "page_down"
-        onActivated: window.currentView.scrollPages(-1)
+        onActivated: window.currentView?.scrollPages(-1)
     }
     Action {
         name: "fetch"
-        onActivated: window.currentView.showFetch()
+        onActivated: window.currentView?.showFetch()
     }
 }

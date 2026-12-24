@@ -291,11 +291,9 @@ impl Server {
         for client in self.viewers(&name) {
             client.mark(id);
             for event in &events {
-                match event {
-                    Event::Bell => client.send(&ToWindow::Bell(id)),
-                    Event::Copy(text) => client.send(&ToWindow::Copy(text.clone())),
-                    // Part of every update already.
-                    Event::Title(_) => {}
+                // A title is part of every update, and nothing shows a bell.
+                if let Event::Copy(text) = event {
+                    client.send(&ToWindow::Copy(text.clone()));
                 }
             }
         }

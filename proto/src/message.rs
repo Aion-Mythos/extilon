@@ -167,8 +167,6 @@ pub enum ToWindow {
     Opened { pane: PaneId, new_session: bool },
     /// What changed in the terminal of a pane.
     Update { pane: PaneId, update: Update },
-    /// A program rang the bell.
-    Bell(PaneId),
     /// A program put this into the clipboard.
     Copy(String),
     /// The answer to `Measure`, one for each pane.
@@ -262,7 +260,6 @@ mod tests {
             ToWindow::Session(session),
             ToWindow::Opened { pane, new_session: true },
             ToWindow::Update { pane, update },
-            ToWindow::Bell(pane),
             ToWindow::Copy("text\nwith ümläuts".into()),
             ToWindow::Processes { pane, snapshot: snapshot() },
             ToWindow::Risky { target: Target::Tab(TabId(1)), reason: "pacman is running".into() },

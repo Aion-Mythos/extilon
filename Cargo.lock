@@ -326,10 +326,11 @@ dependencies = [
  "cxx-qt-lib",
  "extilon-config",
  "extilon-core",
+ "extilon-layout",
+ "extilon-mux",
  "extilon-procwatch",
- "extilon-pty",
+ "extilon-proto",
  "extilon-render",
- "rustix",
 ]
 
 [[package]]

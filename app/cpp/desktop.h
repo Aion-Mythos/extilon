@@ -27,6 +27,3 @@ void set_clipboard(const QString &text, bool primary);
 
 /// The text on the clipboard or the primary selection.
 QString clipboard(bool primary);
-
-/// Opens an address in the default browser.
-void open_url(const QString &url);

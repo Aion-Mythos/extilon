@@ -4,17 +4,17 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import org.extilon
 
-// Every process in a tab, with what each one uses at the moment.
+// Every process in a pane, with what each one uses at the moment.
 Popup {
     id: panel
 
-    property TerminalView view
+    property Terminal view
 
     boxWidth: 380
     boxHeight: Math.min(list.contentHeight + 16, 420, height - 48)
     Component.onCompleted: {
         view.treeOpen = true;
-        view.poll();
+        Mux.measure(view.pane);
     }
     Component.onDestruction: {
         if (view)

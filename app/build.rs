@@ -19,6 +19,7 @@ fn main() {
         .include_dir("cpp")
         .file("src/settings.rs")
         .file("src/view.rs")
+        .file("src/mux.rs")
         .file("src/desktop.rs")
         .cpp_file("cpp/desktop.cpp")
         .qrc("assets/assets.qrc")
