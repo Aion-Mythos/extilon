@@ -10,7 +10,7 @@
 
 ## Start
 
-- The first prompt appears after about 165 ms, not the planned 150 ms. Measured
+- The first prompt appears after 165 to 180 ms, not the planned 150 ms. Measured
   with a plain zsh on an i7-1185G7 in power-saving mode. An empty Qt Quick
   window needs 93 ms there. The rest is mostly QML, the Vulkan device and the
   first picture of the grid.
