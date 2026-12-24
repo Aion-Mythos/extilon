@@ -6,12 +6,11 @@
 //! *master* end: what we write there is the shell's keyboard input, and what
 //! we read there is its output.
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -59,12 +58,13 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// Starts `shell` in `cwd`, on a new pseudo-terminal of the given size.
+    /// Runs `command`, usually a shell, on a new pseudo-terminal of the given
+    /// size.
     ///
     /// # Errors
     ///
     /// Fails if the kernel has no PTY left or if the shell cannot be started.
-    pub fn spawn(shell: &OsStr, cwd: Option<&Path>, size: PtySize) -> io::Result<Self> {
+    pub fn spawn(mut command: Command, size: PtySize) -> io::Result<Self> {
         // CLOEXEC keeps this fd out of every program that any tab starts.
         let master =
             rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
@@ -79,7 +79,6 @@ impl Pty {
             Mode::empty(),
         )?;
 
-        let mut command = Command::new(shell);
         command
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
@@ -93,12 +92,9 @@ impl Pty {
             // These describe the terminal Extilon was started from, not us.
             .env_remove("COLUMNS")
             .env_remove("LINES");
-        if let Some(cwd) = cwd.filter(|dir| dir.is_dir()) {
-            command.current_dir(cwd);
-        }
         // SAFETY: the closure runs in the child between fork and exec, where
-        // only async-signal-safe calls are allowed. It makes two plain system
-        // calls and does not allocate.
+        // only async-signal-safe calls are allowed. It makes plain system calls
+        // and does not allocate.
         unsafe { command.pre_exec(become_session_leader) };
 
         let child = command.spawn()?;
@@ -174,6 +170,14 @@ impl Drop for Pty {
 /// Makes the calling process the leader of a new session whose controlling
 /// terminal is its stdin. Job control (Ctrl+C, Ctrl+Z) depends on this.
 fn become_session_leader() -> io::Result<()> {
+    // Ignored signals stay ignored in every program started from here. Scripts
+    // start background jobs with SIGINT ignored, so without this, Ctrl+C would
+    // do nothing in a terminal that was started by `extilon &` in a script.
+    for signal in 1..32 {
+        // SAFETY: SIG_DFL runs no code of ours. The kernel refuses the signals
+        // that cannot be changed, which is fine.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
     rustix::process::setsid()?;
     rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?;
     Ok(())

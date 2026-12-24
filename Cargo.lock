@@ -357,6 +357,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "extilon-mux"
+version = "0.1.0"
+dependencies = [
+ "extilon-core",
+ "extilon-layout",
+ "extilon-procwatch",
+ "extilon-proto",
+ "extilon-pty",
+ "rustix",
+]
+
+[[package]]
 name = "extilon-procwatch"
 version = "0.1.0"
 dependencies = [
@@ -380,6 +392,7 @@ dependencies = [
 name = "extilon-pty"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "rustix",
 ]
 

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "extilon-mux"
+description = "The daemon that owns every shell, so that windows can come and go"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+extilon-core.workspace = true
+extilon-layout.workspace = true
+extilon-procwatch.workspace = true
+extilon-proto.workspace = true
+extilon-pty.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

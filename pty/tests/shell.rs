@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Runs real shells on real pseudo-terminals.
 
-use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use extilon_pty::{Pty, PtySize, signal_group};
@@ -11,7 +11,9 @@ use extilon_pty::{Pty, PtySize, signal_group};
 const SIZE: PtySize = PtySize { rows: 24, cols: 80, width_px: 800, height_px: 480 };
 
 fn spawn() -> Pty {
-    Pty::spawn(OsStr::new("/bin/sh"), Some(Path::new("/")), SIZE).expect("sh starts")
+    let mut shell = Command::new("/bin/sh");
+    shell.current_dir("/");
+    Pty::spawn(shell, SIZE).expect("sh starts")
 }
 
 /// Types `script` and returns everything printed until the shell exits.
@@ -82,5 +84,18 @@ fn signalling_group_zero_or_one_is_refused() {
 
 #[test]
 fn a_missing_shell_is_an_error() {
-    assert!(Pty::spawn(OsStr::new("/no/such/shell"), None, SIZE).is_err());
+    assert!(Pty::spawn(Command::new("/no/such/shell"), SIZE).is_err());
+}
+
+#[test]
+fn ctrl_c_works_even_if_the_terminal_itself_ignores_it() {
+    // SAFETY: SIG_IGN runs no code. Other tests do not depend on SIGINT.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+    let pty = Pty::spawn(Command::new("/bin/cat"), SIZE).expect("cat starts");
+    let mut io = pty.try_clone_io().expect("fd");
+    io.write_all(b"\x03").expect("write");
+    // Only ends if the signal reaches it.
+    let mut out = Vec::new();
+    let _ = io.read_to_end(&mut out);
+    assert_eq!(out, b"^C");
 }

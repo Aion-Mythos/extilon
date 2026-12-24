@@ -77,7 +77,11 @@ impl Session {
     }
 
     fn start_program(program: &OsStr, cwd: Option<&Path>, config: &Config) -> io::Result<Self> {
-        let pty = Pty::spawn(program, cwd, FIRST_SIZE)?;
+        let mut command = std::process::Command::new(program);
+        if let Some(cwd) = cwd.filter(|dir| dir.is_dir()) {
+            command.current_dir(cwd);
+        }
+        let pty = Pty::spawn(command, FIRST_SIZE)?;
         let (rows, cols) = (FIRST_SIZE.rows.into(), FIRST_SIZE.cols.into());
         let mut terminal = Terminal::new(rows, cols, config.scrollback);
         // Programs may ask for the colours before the window is there.
