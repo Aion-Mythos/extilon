@@ -2,11 +2,26 @@
 
 ## Not checked yet
 
-- vttest was not installed, so its cursor, screen and character-set tests have
-  not run. The unit tests in `core` cover the same sequences one by one.
 - nvim, yazi and less were not installed. btop, htop, vim and `git log` (with
   `more` as its pager) were checked by hand.
 - Checked on Hyprland only, not on KDE Plasma.
+
+## vttest
+
+Version 2.7 (20251205), read screen by screen as text from the `core` and `pty`
+crates, not in the window. Menus 1 (cursor movements), 2 (screen features), 3
+(character sets) and 8 (insert and delete) are correct at 80 columns, and menus
+1 and 2 also at 132, except:
+
+- Menu 3, "Locking Shifts": the right-hand columns show `�`. They use single
+  bytes above 127, which are not valid in UTF-8.
+- The 132-column screens need a window that is already that wide.
+
+Two things there look wrong but are not. In menu 3, "ISO Latin-1" shows ASCII
+with a pound sign, because vttest asks a VT220 for the British set. In menu 2 at
+132 columns, the tab test wraps one star, because vttest writes 133 columns.
+
+The other menus were not run. Menu 4 needs lines of double size, see below.
 
 ## Start
 
@@ -24,6 +39,7 @@
 - Lines of double width or height (`ESC # 3` to `ESC # 6`) look normal.
 - Switching to 132 columns clears the screen, but does not resize the window.
 - Blinking text does not blink.
+- The real Latin-1 set (`ESC - A`) is not supported. Programs use UTF-8 instead.
 - Links from programs (OSC 8) are not clickable.
 - Programs can write to the clipboard (OSC 52) but not read it. This is on
   purpose: anything you `cat` could otherwise read it.
