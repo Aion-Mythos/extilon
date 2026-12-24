@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
 -- Catppuccin Mocha, https://catppuccin.com (MIT License)
 
 ---@type extilon.Theme

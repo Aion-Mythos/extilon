@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
 -- The configuration of Extilon. Changes apply as soon as you save.
 -- Everything here is optional; these are the defaults.
 -- types/extilon.lua describes every setting, and editors with the Lua
