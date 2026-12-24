@@ -102,11 +102,7 @@ impl Pty {
         unsafe { command.pre_exec(become_session_leader) };
 
         let child = command.spawn()?;
-        Ok(Self {
-            master,
-            shell_pid: child.id(),
-            child: Some(child),
-        })
+        Ok(Self { master, shell_pid: child.id(), child: Some(child) })
     }
 
     /// Process ID of the shell.
@@ -156,10 +152,7 @@ impl Drop for Pty {
         }
         // A stopped process only acts on SIGHUP after SIGCONT, so a paused tab
         // needs both. Failures mean the process is already gone.
-        for pgid in [Some(self.shell_pid), self.foreground_pgid()]
-            .into_iter()
-            .flatten()
-        {
+        for pgid in [Some(self.shell_pid), self.foreground_pgid()].into_iter().flatten() {
             let _ = signal_group(pgid, Signal::HUP);
             let _ = signal_group(pgid, Signal::CONT);
         }
@@ -194,9 +187,7 @@ fn become_session_leader() -> io::Result<()> {
 pub fn signal_group(pgid: u32, signal: Signal) -> io::Result<()> {
     let pid = i32::try_from(pgid).ok().and_then(Pid::from_raw);
     // Group 1 is refused as well: `kill(-1)` would signal every process we own.
-    let pid = pid
-        .filter(|p| !p.is_init())
-        .ok_or(io::ErrorKind::InvalidInput)?;
+    let pid = pid.filter(|p| !p.is_init()).ok_or(io::ErrorKind::InvalidInput)?;
     Ok(rustix::process::kill_process_group(pid, signal)?)
 }
 

@@ -8,12 +8,7 @@ use std::time::{Duration, Instant};
 
 use extilon_pty::{Pty, PtySize, signal_group};
 
-const SIZE: PtySize = PtySize {
-    rows: 24,
-    cols: 80,
-    width_px: 800,
-    height_px: 480,
-};
+const SIZE: PtySize = PtySize { rows: 24, cols: 80, width_px: 800, height_px: 480 };
 
 fn spawn() -> Pty {
     Pty::spawn(OsStr::new("/bin/sh"), Some(Path::new("/")), SIZE).expect("sh starts")
@@ -56,12 +51,7 @@ fn shell_sees_a_terminal_with_our_size_directory_and_environment() {
 #[test]
 fn resize_reaches_the_shell() {
     let pty = spawn();
-    pty.resize(PtySize {
-        rows: 50,
-        cols: 132,
-        ..SIZE
-    })
-    .expect("resize");
+    pty.resize(PtySize { rows: 50, cols: 132, ..SIZE }).expect("resize");
     assert!(run(&pty, "stty size; exit\n").contains("50 132"));
 }
 
@@ -71,9 +61,7 @@ fn foreground_group_follows_the_running_command() {
     let mut io = pty.try_clone_io().expect("fd");
     assert!(wait_until(|| pty.foreground_pgid() == Some(pty.shell_pid())));
     io.write_all(b"set -m; sleep 30\n").expect("write");
-    assert!(wait_until(|| pty
-        .foreground_pgid()
-        .is_some_and(|p| p != pty.shell_pid())));
+    assert!(wait_until(|| pty.foreground_pgid().is_some_and(|p| p != pty.shell_pid())));
 }
 
 #[test]

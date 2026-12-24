@@ -87,9 +87,8 @@ impl Params {
             if start >= self.len {
                 return None;
             }
-            let end = (start + 1..self.len)
-                .find(|i| self.joined & (1 << i) == 0)
-                .unwrap_or(self.len);
+            let end =
+                (start + 1..self.len).find(|i| self.joined & (1 << i) == 0).unwrap_or(self.len);
             let group = &self.values[start..end];
             start = end;
             Some(group)
@@ -105,9 +104,7 @@ impl Params {
             self.len = 1;
         }
         let value = &mut self.values[self.len - 1];
-        *value = value
-            .saturating_mul(10)
-            .saturating_add(u16::from(digit - b'0'));
+        *value = value.saturating_mul(10).saturating_add(u16::from(digit - b'0'));
     }
 
     /// Starts the next value. Returns false when there is no room left.
@@ -166,10 +163,7 @@ impl Parser {
         let mut rest = bytes;
         while let Some(&byte) = rest.first() {
             if self.state == State::Ground && !is_control(byte) {
-                let end = rest
-                    .iter()
-                    .position(|b| is_control(*b))
-                    .unwrap_or(rest.len());
+                let end = rest.iter().position(|b| is_control(*b)).unwrap_or(rest.len());
                 self.print(handler, &rest[..end]);
                 rest = &rest[end..];
             } else {
@@ -259,12 +253,7 @@ impl Parser {
         match self.state {
             State::OscString => handler.osc(&self.string, terminator),
             State::DcsPassthrough => {
-                handler.dcs(
-                    &self.params,
-                    &self.intermediates,
-                    self.dcs_final,
-                    &self.string,
-                );
+                handler.dcs(&self.params, &self.intermediates, self.dcs_final, &self.string);
             }
             _ => {}
         }
@@ -440,13 +429,7 @@ mod tests {
     }
 
     fn show_params(params: &Params) -> String {
-        let join = |group: &[u16]| {
-            group
-                .iter()
-                .map(u16::to_string)
-                .collect::<Vec<_>>()
-                .join(":")
-        };
+        let join = |group: &[u16]| group.iter().map(u16::to_string).collect::<Vec<_>>().join(":");
         params.groups().map(join).collect::<Vec<_>>().join(";")
     }
 
@@ -462,24 +445,18 @@ mod tests {
             self.0.push(format!("execute {control:02x}"));
         }
         fn esc(&mut self, intermediates: &[u8], last: u8) {
-            self.0
-                .push(format!("esc {}{}", show(intermediates), last as char));
+            self.0.push(format!("esc {}{}", show(intermediates), last as char));
         }
         fn csi(&mut self, params: &Params, intermediates: &[u8], last: u8) {
             let (params, inter) = (show_params(params), show(intermediates));
-            self.0
-                .push(format!("csi [{params}] {inter}{}", last as char));
+            self.0.push(format!("csi [{params}] {inter}{}", last as char));
         }
         fn osc(&mut self, data: &[u8], terminator: &'static str) {
             self.0.push(format!("osc {} {terminator:?}", show(data)));
         }
         fn dcs(&mut self, params: &Params, intermediates: &[u8], last: u8, data: &[u8]) {
             let (params, inter) = (show_params(params), show(intermediates));
-            self.0.push(format!(
-                "dcs [{params}] {inter}{} {}",
-                last as char,
-                show(data)
-            ));
+            self.0.push(format!("dcs [{params}] {inter}{} {}", last as char, show(data)));
         }
     }
 
@@ -499,10 +476,7 @@ mod tests {
 
     #[test]
     fn text_and_controls() {
-        assert_eq!(
-            parse(b"hi\r\nyou"),
-            ["print hi", "execute 0d", "execute 0a", "print you"]
-        );
+        assert_eq!(parse(b"hi\r\nyou"), ["print hi", "execute 0d", "execute 0a", "print you"]);
     }
 
     #[test]
@@ -532,10 +506,7 @@ mod tests {
         assert_eq!(parse(b"\x1b[m"), ["csi [] m"]);
         assert_eq!(parse(b"\x1b[1;31m"), ["csi [1;31] m"]);
         assert_eq!(parse(b"\x1b[;5H"), ["csi [0;5] H"]);
-        assert_eq!(
-            parse(b"\x1b[4:3;58:2::1:2:3m"),
-            ["csi [4:3;58:2:0:1:2:3] m"]
-        );
+        assert_eq!(parse(b"\x1b[4:3;58:2::1:2:3m"), ["csi [4:3;58:2:0:1:2:3] m"]);
         assert_eq!(parse(b"\x1b[99999999m"), ["csi [65535] m"]);
     }
 
@@ -576,10 +547,7 @@ mod tests {
     #[test]
     fn osc_ends_with_bel_or_st() {
         assert_eq!(parse(b"\x1b]0;hi\x07"), [r#"osc 0;hi "\u{7}""#]);
-        assert_eq!(
-            parse(b"\x1b]0;h\xc3\xa9\x1b\\"),
-            [r#"osc 0;hé "\u{1b}\\""#, "esc \\"]
-        );
+        assert_eq!(parse(b"\x1b]0;h\xc3\xa9\x1b\\"), [r#"osc 0;hé "\u{1b}\\""#, "esc \\"]);
     }
 
     #[test]
@@ -592,10 +560,7 @@ mod tests {
     #[test]
     fn sos_pm_and_apc_strings_are_ignored() {
         for opener in ["\x1bX", "\x1b^", "\x1b_"] {
-            assert_eq!(
-                parse(format!("{opener}junk\x1b\\ok").as_bytes()),
-                ["esc \\", "print ok"]
-            );
+            assert_eq!(parse(format!("{opener}junk\x1b\\ok").as_bytes()), ["esc \\", "print ok"]);
         }
     }
 
@@ -619,11 +584,7 @@ mod tests {
             seed ^= seed >> 7;
             seed ^= seed << 17;
             // Mostly ASCII, so that sequences actually form.
-            let byte = if seed & 0x700 == 0 {
-                seed as u8
-            } else {
-                (seed as u8) & 0x7f
-            };
+            let byte = if seed & 0x700 == 0 { seed as u8 } else { (seed as u8) & 0x7f };
             parser.advance(&mut log, &[if seed & 0x3800 == 0 { ESC } else { byte }]);
         }
         assert!(!log.0.is_empty());
