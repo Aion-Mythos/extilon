@@ -459,8 +459,9 @@ impl FrameBuilder<'_> {
         if under_cursor {
             text = self.background(Color::Default);
         }
-        if let Some(tile) = cell.extra.as_ref().and_then(|extra| extra.image) {
-            self.tile(x, y, tile);
+        if let Some(tile) = cell.extra.as_ref().and_then(|extra| extra.image)
+            && self.tile(x, y, tile)
+        {
             return;
         }
         let spacer = cell.flags.contains(Flags::WIDE_SPACER);
@@ -530,25 +531,28 @@ impl FrameBuilder<'_> {
         }
     }
 
-    /// One cell of the logo.
-    fn tile(&mut self, x: i32, y: i32, tile: ImageTile) {
-        let Some(logo) = self.logo else { return };
+    /// One cell of the logo. Returns false if there is no picture, and the
+    /// cell's text has to do.
+    fn tile(&mut self, x: i32, y: i32, tile: ImageTile) -> bool {
+        let Some(logo) = self.logo else { return false };
         let (cell_w, cell_h) = (self.metrics.cell_width, self.metrics.cell_height);
-        let pixels = &mut *self.logo_pixels;
-        let draw = || {
-            let (width, height) = (cell_w * u32::from(logo.cols), cell_h * u32::from(logo.rows));
-            let whole = pixels.get_or_insert_with(|| {
-                let data = load_image(&logo.path, width, height);
-                let loaded = Pixels { width, height, colored: true, data };
-                // An unreadable file must not be tried again for every tile.
-                if loaded.data.is_empty() { Pixels::new(width, height, true) } else { loaded }
-            });
-            let (left, top) = (cell_w * u32::from(tile.col), cell_h * u32::from(tile.row));
-            Some(Glyph { pixels: whole.crop(left, top, cell_w, cell_h), left: 0, top: 0 })
-        };
+        let (width, height) = (cell_w * u32::from(logo.cols), cell_h * u32::from(logo.rows));
+        // An unreadable file gives no data. That is kept as well, so that it is
+        // not tried again for every tile.
+        let whole = self.logo_pixels.get_or_insert_with(|| {
+            let data = load_image(&logo.path, width, height);
+            Pixels { width, height, colored: true, data }
+        });
+        if whole.data.is_empty() {
+            return false;
+        }
+        let (left, top) = (cell_w * u32::from(tile.col), cell_h * u32::from(tile.row));
+        let draw =
+            || Some(Glyph { pixels: whole.crop(left, top, cell_w, cell_h), left: 0, top: 0 });
         if let Some(sprite) = self.canvas.sprite(Picture::Tile(tile), draw) {
             self.canvas.stamp(sprite, x, y, Rgb::default());
         }
+        true
     }
 
     /// Text that an input method is composing goes at the cursor, underlined.
