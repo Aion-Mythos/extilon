@@ -12,8 +12,16 @@ const MAX_STACK: usize = 16;
 
 impl Handler for Terminal {
     fn print(&mut self, text: &str) {
-        for ch in text.chars() {
-            self.print_char(ch);
+        let mut rest = text;
+        while !rest.is_empty() {
+            let ascii = rest.bytes().position(|b| !b.is_ascii()).unwrap_or(rest.len());
+            let done = self.print_ascii(&rest.as_bytes()[..ascii]);
+            rest = &rest[done..];
+            // Whatever the fast path did not take goes one at a time.
+            if let Some(ch) = rest.chars().next().filter(|_| done == 0) {
+                self.print_char(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
         }
     }
 

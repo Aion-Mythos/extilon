@@ -475,6 +475,33 @@ impl Terminal {
 
     // --- Printing -----------------------------------------------------------
 
+    /// Fast path for most output: writes as much ASCII as fits on this row.
+    /// Returns how many characters it took, which is 0 in any unusual case.
+    fn print_ascii(&mut self, text: &[u8]) -> usize {
+        let (insert, autowrap) = (self.modes.insert, self.modes.autowrap);
+        let Screen { grid, cursor, .. } = self.screen_mut();
+        if insert || cursor.pending_wrap || !cursor.charsets.is_plain() {
+            return 0;
+        }
+        let from = cursor.at.col;
+        let count = text.len().min(grid.cols() - from);
+        let row = &mut grid.row_mut(cursor.at.row).cells;
+        clear_wide_halves(row, from, from + count);
+        for (cell, byte) in row[from..].iter_mut().zip(&text[..count]) {
+            cell.clone_from(&cursor.pen);
+            cell.ch = char::from(*byte);
+        }
+        cursor.at.col += count;
+        if cursor.at.col == row.len() {
+            cursor.at.col -= 1;
+            cursor.pending_wrap = autowrap;
+        }
+        if let Some(last) = text[..count].last() {
+            self.last_char = Some(char::from(*last));
+        }
+        count
+    }
+
     fn print_char(&mut self, ch: char) {
         let charsets = &mut self.screen_mut().cursor.charsets;
         let ch = if charsets.is_plain() { ch } else { charsets.map(ch) };

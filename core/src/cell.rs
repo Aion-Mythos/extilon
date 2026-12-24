@@ -133,7 +133,7 @@ pub struct Extra {
 }
 
 /// One character cell.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Cell {
     /// The character, or a space when the cell is empty.
     pub ch: char,
@@ -153,6 +153,21 @@ const _: () = assert!(size_of::<Cell>() == 24);
 impl Default for Cell {
     fn default() -> Self {
         Self::blank(Color::Default)
+    }
+}
+
+impl Clone for Cell {
+    fn clone(&self) -> Self {
+        Self { extra: self.extra.clone(), ..*self }
+    }
+
+    /// Skips the heap work in the usual case where neither cell has extras.
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        (self.ch, self.fg, self.bg, self.flags) = (source.ch, source.fg, source.bg, source.flags);
+        if self.extra.is_some() || source.extra.is_some() {
+            self.extra.clone_from(&source.extra);
+        }
     }
 }
 

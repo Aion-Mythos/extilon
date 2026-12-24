@@ -158,11 +158,12 @@ impl Grid {
         let count = count.min(bottom - top + 1);
         for _ in 0..count {
             if top == 0 && self.max_scrollback > 0 {
-                self.trim(self.start());
+                let start = self.start();
+                let (history, blank) = retire(&mut self.lines[start], bg);
+                self.lines[start] = history;
                 // Adding one row moves the start of the screen down by one, so
                 // the old top row is scrollback from now on.
-                let below_region = self.start() + bottom + 1;
-                self.lines.insert(below_region, Row::blank(self.cols, bg));
+                self.lines.insert(start + bottom + 1, blank);
             } else {
                 let start = self.start();
                 let row = self.lines.remove(start + top);
@@ -188,17 +189,6 @@ impl Grid {
         row.cells.resize(self.cols, Cell::blank(bg));
         row.wrapped = false;
         row
-    }
-
-    /// Drops the empty tail of a row that is about to become scrollback.
-    fn trim(&mut self, index: usize) {
-        let row = &mut self.lines[index];
-        let used = row.used();
-        row.cells.truncate(used);
-        // Half-empty buffers are common, because most lines are short.
-        if used * 2 < row.cells.capacity() {
-            row.cells.shrink_to_fit();
-        }
     }
 
     /// Inserts finished rows above screen row `at`, pushing the rest down.
@@ -311,6 +301,21 @@ impl Grid {
         }
         moved
     }
+}
+
+/// Splits a screen row in two: its text, in a buffer that is just large enough
+/// for the scrollback, and its old full-width buffer, blank and ready for use.
+///
+/// This runs for every line of output, so it avoids touching the empty tail,
+/// which is blank already.
+fn retire(row: &mut Row, bg: Color) -> (Row, Row) {
+    let used = row.used();
+    let mut cells = std::mem::take(&mut row.cells);
+    let text = cells[..used].iter_mut().map(std::mem::take).collect();
+    if bg != Color::Default {
+        cells.fill(Cell::blank(bg));
+    }
+    (Row { cells: text, wrapped: row.wrapped }, Row { cells, wrapped: false })
 }
 
 /// Cuts one logical line into rows of at most `cols` cells and appends them to
