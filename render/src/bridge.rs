@@ -67,7 +67,7 @@ mod ffi {
         /// Asks Qt to call `fit` before the next frame.
         fn request_fit(self: Pin<&mut GridItem>);
 
-        fn load_image(path: &str, width: u32, height: u32) -> Vec<u8>;
+        fn load_image(path: &str, width: u32, height: u32, pixels: &mut [u8]) -> bool;
     }
 }
 

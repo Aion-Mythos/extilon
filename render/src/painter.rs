@@ -540,8 +540,11 @@ impl FrameBuilder<'_> {
         // An unreadable file gives no data. That is kept as well, so that it is
         // not tried again for every tile.
         let whole = self.logo_pixels.get_or_insert_with(|| {
-            let data = load_image(&logo.path, width, height);
-            Pixels { width, height, colored: true, data }
+            let mut whole = Pixels::new(width, height, true);
+            if !load_image(&logo.path, width, height, &mut whole.data) {
+                whole.data.clear();
+            }
+            whole
         });
         if whole.data.is_empty() {
             return false;

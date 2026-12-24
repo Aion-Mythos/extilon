@@ -213,25 +213,21 @@ QSGNode *GridItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     return node;
 }
 
-rust::Vec<uint8_t> load_image(rust::Str path, uint32_t width, uint32_t height)
+bool load_image(rust::Str path, uint32_t width, uint32_t height, rust::Slice<uint8_t> pixels)
 {
-    rust::Vec<uint8_t> bytes;
     const QSize box{int(width), int(height)};
     QImageReader reader(QString::fromUtf8(path.data(), qsizetype(path.size())));
     // An SVG file is drawn at this size instead of being scaled afterwards.
     reader.setScaledSize(reader.size().scaled(box, Qt::KeepAspectRatio));
     const QImage picture = reader.read();
     if (picture.isNull() || box.isEmpty())
-        return bytes;
+        return false;
 
-    QImage canvas(box, QImage::Format_RGBA8888_Premultiplied);
-    canvas.fill(Qt::transparent);
+    // Draws right into the memory of the caller.
+    QImage canvas(pixels.data(), box.width(), box.height(), box.width() * 4,
+                  QImage::Format_RGBA8888_Premultiplied);
     QPainter painter(&canvas);
     painter.drawImage((box.width() - picture.width()) / 2, (box.height() - picture.height()) / 2,
                       picture);
-    painter.end();
-    bytes.reserve(size_t(canvas.sizeInBytes()));
-    std::copy(canvas.constBits(), canvas.constBits() + canvas.sizeInBytes(),
-              std::back_inserter(bytes));
-    return bytes;
+    return true;
 }

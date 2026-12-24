@@ -6,49 +6,169 @@
 #include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QSurfaceFormat>
+#include <QtGui/QVulkanInstance>
+#include <QtQuick/QQuickGraphicsDevice>
 #include <QtQuick/QQuickWindow>
 
-#include <algorithm>
 #include <array>
 #include <dlfcn.h>
 #include <vulkan/vulkan.h>
 
-// Asks Vulkan directly, because Qt can only do that after its own start.
-static bool find_vulkan()
-{
-    // Loaded by hand, so that Extilon also starts on a system without Vulkan.
-    void *library = dlopen("libvulkan.so.1", RTLD_NOW);
-    if (!library)
-        return false;
-    const auto create = reinterpret_cast<PFN_vkCreateInstance>(dlsym(library, "vkCreateInstance"));
-    const auto list = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
-        dlsym(library, "vkEnumeratePhysicalDevices"));
-    const auto describe = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
-        dlsym(library, "vkGetPhysicalDeviceProperties"));
+namespace {
 
+// The graphics card, as far as it is known before Qt starts.
+struct Card {
+    // Loaded by hand, so that Extilon also starts on a system without Vulkan.
+    void *library = nullptr;
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice device = VK_NULL_HANDLE;
+
+    template <typename Function>
+    Function function(const char *name) const
+    {
+        return reinterpret_cast<Function>(dlsym(library, name));
+    }
+};
+
+// Looks for a card that Vulkan can use. `device` stays empty if there is none.
+Card find_card()
+{
+    Card card;
+    card.library = dlopen("libvulkan.so.1", RTLD_NOW);
+    if (!card.library)
+        return card;
+    const auto create = card.function<PFN_vkCreateInstance>("vkCreateInstance");
+    const auto list = card.function<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
+    const auto describe =
+        card.function<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties");
+
+    static const char *extensions[] = {"VK_KHR_surface", "VK_KHR_wayland_surface"};
     VkInstanceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    VkInstance instance;
-    if (!create || !list || !describe || create(&info, nullptr, &instance) != VK_SUCCESS)
-        return false;
-    // The instance is kept, or the driver would be unloaded and Qt would have
-    // to load it again.
+    info.enabledExtensionCount = 2;
+    info.ppEnabledExtensionNames = extensions;
+    if (!create || !list || !describe || create(&info, nullptr, &card.instance) != VK_SUCCESS)
+        return card;
     std::array<VkPhysicalDevice, 8> devices;
     uint32_t count = devices.size();
-    if (list(instance, &count, devices.data()) < 0)
-        return false;
-    return std::any_of(devices.begin(), devices.begin() + count, [&](VkPhysicalDevice device) {
+    if (list(card.instance, &count, devices.data()) < 0)
+        return card;
+    for (uint32_t i = 0; i < count && !card.device; i++) {
         VkPhysicalDeviceProperties properties;
-        describe(device, &properties);
+        describe(devices[i], &properties);
         // This type is a driver that draws with the processor.
-        return properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
-    });
+        if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)
+            card.device = devices[i];
+    }
+    return card;
 }
+
+const Card &card()
+{
+    static const Card found = find_card();
+    return found;
+}
+
+// A connection to the card, and the kind of queue that takes drawing commands.
+struct Connection {
+    VkDevice device = VK_NULL_HANDLE;
+    uint32_t family = 0;
+};
+
+// Opens the card the way Qt does for Vulkan 1.0, because Qt cannot ask later
+// what is switched on, and assumes this.
+Connection open_card()
+{
+    Connection result;
+    if (!card().device)
+        return result;
+    const auto queues = card().function<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+        "vkGetPhysicalDeviceQueueFamilyProperties");
+    const auto list_features =
+        card().function<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures");
+    const auto create = card().function<PFN_vkCreateDevice>("vkCreateDevice");
+
+    std::array<VkQueueFamilyProperties, 16> families;
+    uint32_t count = families.size();
+    queues(card().device, &count, families.data());
+    const VkQueueFlags wanted = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+    while (result.family < count && (families[result.family].queueFlags & wanted) != wanted)
+        result.family++;
+    if (result.family == count)
+        return result;
+
+    VkPhysicalDeviceFeatures features;
+    list_features(card().device, &features);
+    // Extra checks in the driver that cost speed.
+    features.robustBufferAccess = VK_FALSE;
+
+    const float priority = 0;
+    VkDeviceQueueCreateInfo queue{};
+    queue.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queue.queueFamilyIndex = result.family;
+    queue.queueCount = 1;
+    queue.pQueuePriorities = &priority;
+    static const char *extensions[] = {"VK_KHR_swapchain"};
+    VkDeviceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    info.queueCreateInfoCount = 1;
+    info.pQueueCreateInfos = &queue;
+    info.enabledExtensionCount = 1;
+    info.ppEnabledExtensionNames = extensions;
+    info.pEnabledFeatures = &features;
+    if (create(card().device, &info, nullptr, &result.device) != VK_SUCCESS)
+        result.device = VK_NULL_HANDLE;
+    return result;
+}
+
+const Connection &connection()
+{
+    static const Connection opened = open_card();
+    return opened;
+}
+
+} // namespace
 
 bool has_vulkan()
 {
-    static const bool found = find_vulkan();
-    return found;
+    return card().device != VK_NULL_HANDLE;
+}
+
+void warm_up_graphics()
+{
+    // Whoever chooses another backend has no use for this.
+    if (qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND"))
+        connection();
+}
+
+void share_graphics()
+{
+    if (QQuickWindow::graphicsApi() != QSGRendererInterface::Vulkan || !connection().device
+        || !QGuiApplication::platformName().startsWith("wayland"))
+        return;
+    // Used until the very end, so it is never destroyed.
+    static auto *instance = new QVulkanInstance;
+    instance->setVkInstance(card().instance);
+    if (!instance->create())
+        return;
+    for (QWindow *each : QGuiApplication::topLevelWindows()) {
+        auto *window = qobject_cast<QQuickWindow *>(each);
+        const auto &[device, family] = connection();
+        if (!window)
+            continue;
+        window->setVulkanInstance(instance);
+        // Otherwise Qt opens a card itself, which only takes longer.
+        if (!instance->supportsPresent(card().device, family, window))
+            continue;
+        window->setGraphicsDevice(
+            QQuickGraphicsDevice::fromDeviceObjects(card().device, device, int(family)));
+        // If the card crashes, this connection is dead and Qt has to open a
+        // new one, so it must not find this one again.
+        QObject::connect(
+            window, &QQuickWindow::sceneGraphInitialized, window,
+            [window] { window->setGraphicsDevice(QQuickGraphicsDevice()); },
+            Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
+    }
 }
 
 std::unique_ptr<QGuiApplication> new_application()

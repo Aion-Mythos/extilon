@@ -23,10 +23,10 @@ The other menus were not run. Menu 4 needs lines of double size, see below.
 
 ## Start
 
-- The first prompt appears after 165 to 180 ms, not the planned 150 ms. Measured
-  with a plain zsh on an i7-1185G7 in power-saving mode. An empty Qt Quick
-  window needs 93 ms there. The rest is mostly QML, the Vulkan device and the
-  first picture of the grid.
+- The first prompt appears after 145 to 165 ms, so the planned 150 ms are only
+  reached while the computer is otherwise quiet. Measured with a plain zsh on an
+  i7-1185G7 in power-saving mode. An empty Qt Quick window needs 93 ms there.
+  The rest is mostly QML and the first picture of the grid.
 - With OpenGL (`QSG_RHI_BACKEND=opengl`, or no Vulkan driver) it takes about
   220 ms.
 - The text of the tab bar appears just after the first frame. Qt has to list

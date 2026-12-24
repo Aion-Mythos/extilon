@@ -17,7 +17,7 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 fn main() {
     extilon_render::warm_up_fonts();
-    std::thread::spawn(desktop::has_vulkan);
+    std::thread::spawn(desktop::warm_up_graphics);
     if let Err(error) = extilon_config::install_defaults(&extilon_config::directory()) {
         eprintln!("extilon: cannot write an example configuration: {error}");
     }
@@ -43,6 +43,7 @@ fn main() {
         engine.as_mut().on_object_creation_failed(|_, _| std::process::exit(1)).release();
         engine.load(&QUrl::from("qrc:/qt/qml/org/extilon/qml/Main.qml"));
     }
+    desktop::share_graphics();
     let code = app.as_mut().map_or(1, |app| app.exec());
     // The window has to go before Qt does, and exit() skips destructors.
     drop(engine);

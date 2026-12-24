@@ -47,5 +47,6 @@ private:
 };
 
 /// Loads a PNG or SVG file, scaled to fit centred into width x height, as RGBA
-/// with premultiplied alpha. Returns nothing if the file cannot be read.
-rust::Vec<uint8_t> load_image(rust::Str path, uint32_t width, uint32_t height);
+/// with premultiplied alpha. `pixels` must be transparent and have exactly that
+/// size. Returns false if the file cannot be read.
+bool load_image(rust::Str path, uint32_t width, uint32_t height, rust::Slice<uint8_t> pixels);
