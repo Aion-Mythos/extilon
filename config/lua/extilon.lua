@@ -48,6 +48,7 @@
 ---@field page_up? string|false Default "Shift+PgUp".
 ---@field page_down? string|false Default "Shift+PgDown".
 ---@field fetch? string|false Shows the fetch again. Default "Ctrl+Shift+F".
+---@field layouts? table<string, string> Opens a layout in a new tab, such as `{ dev = "Ctrl+Alt+D" }` for layouts/dev.lua.
 
 ---@class extilon.Fetch
 ---@field show? "first-tab"|"every-tab"|"never" Default "first-tab".
@@ -70,6 +71,21 @@
 ---@field theme? boolean
 ---@field font? boolean
 ---@field renderer? boolean
+
+---What a file in layouts/ returns: either one pane, or a split with two or more
+---panes or splits inside. An example:
+---
+---    return {
+---      split = "right", ratio = 0.6,
+---      { cwd = "~/shop", command = "nvim ." },
+---      { split = "down", { cwd = "~/shop", command = "npm run dev" }, {} },
+---    }
+---@class extilon.Layout
+---@field cwd? string Directory of the pane, with a full path or "~/". Default: that of the pane in focus.
+---@field command? string Runs first. When it ends, a shell takes its place.
+---@field split? "right"|"down" Where the next pane inside goes. Default "right".
+---@field ratio? number Share of the first of two panes, from 0.05 to 0.95. Without it, all are equal.
+---@field [integer] extilon.Layout
 
 ---What a file in themes/ returns. Colours look like "#89b4fa".
 ---@class extilon.Theme

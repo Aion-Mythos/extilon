@@ -287,7 +287,7 @@ Window {
 
     // Shortcuts would otherwise act on the terminal behind an open popup.
     component Action: Shortcut {
-        required property string name
+        property string name
         property bool usable: true
 
         sequence: Settings.shortcut(name, Settings.revision)
@@ -297,6 +297,16 @@ Window {
     Action {
         name: "new_tab"
         onActivated: Mux.openTab()
+    }
+    Instantiator {
+        model: Settings.layouts
+
+        Action {
+            required property var modelData
+
+            sequence: modelData.keys
+            onActivated: Mux.openLayout(modelData.name)
+        }
     }
     Action {
         name: "next_tab"

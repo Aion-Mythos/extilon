@@ -9,6 +9,8 @@ license.workspace = true
 
 [dependencies]
 extilon-core.workspace = true
+extilon-layout.workspace = true
+extilon-proto.workspace = true
 mlua.workspace = true
 rustix.workspace = true
 

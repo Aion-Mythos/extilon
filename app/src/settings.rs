@@ -5,14 +5,20 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cxx_qt::Threading;
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QList, QString, QVariant};
 use extilon_config::Config;
+
+use crate::mux::object;
 
 #[cxx_qt::bridge]
 mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+
+        include!("cxx-qt-lib/qlist.h");
+        #[rust_name = "QListQVariant"]
+        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
     }
 
     #[auto_cxx_name]
@@ -30,6 +36,7 @@ mod ffi {
         #[qproperty(QString, accent)]
         #[qproperty(QString, warning)]
         #[qproperty(f64, dim)]
+        #[qproperty(QListQVariant, layouts)]
         type Settings = super::SettingsRust;
 
         /// Fills in the properties and follows changes of the files.
@@ -61,6 +68,8 @@ pub struct SettingsRust {
     warning: QString,
     /// How much panes without the focus fade.
     dim: f64,
+    /// The layouts with a shortcut, each with its `name` and `keys`.
+    layouts: QList<QVariant>,
 }
 
 /// The last configuration that was good, and what is wrong with the files.
@@ -120,6 +129,12 @@ impl ffi::Settings {
         self.as_mut().set_accent(text(&theme.accent));
         self.as_mut().set_warning(text(&theme.warning));
         self.as_mut().set_dim(config.dim);
+        let mut layouts = QList::default();
+        for (name, keys) in &config.layouts {
+            let text = |text| QVariant::from(&QString::from(text));
+            layouts.append(object(&[("name", text(name)), ("keys", text(keys))]));
+        }
+        self.as_mut().set_layouts(layouts);
         self.as_mut().set_error(QString::from(&error()));
         let revision = self.revision + 1;
         self.set_revision(revision);

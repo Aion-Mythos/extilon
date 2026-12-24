@@ -6,6 +6,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use extilon_core::color::Rgb;
+use extilon_layout::{Axis, Layout};
+use extilon_proto::Start;
 
 use super::*;
 
@@ -72,7 +74,7 @@ fn every_setting_is_read() {
             scrollback = 5, padding = 0,
             guard = { "make" },
             panes = { dim = 0 },
-            keys = { fetch = "F1", copy = false },
+            keys = { fetch = "F1", copy = false, layouts = { dev = "Ctrl+Alt+D" } },
             fetch = {
                 show = "never", logo = "pics/a.png",
                 modules = { gpu = false, cpu = true },
@@ -88,6 +90,7 @@ fn every_setting_is_read() {
     let key = |name| config.keys.iter().find(|(key, _)| *key == name).map(|(_, keys)| &**keys);
     assert_eq!((key("fetch"), key("copy")), (Some("F1"), Some("")));
     assert_eq!(key("paste"), Some("Ctrl+Shift+V"));
+    assert_eq!(config.layouts, [("dev".to_owned(), "Ctrl+Alt+D".to_owned())]);
     assert_eq!(config.fetch.show, FetchShow::Never);
     assert!(matches!(&config.fetch.logo, FetchLogo::File(path) if path.ends_with("pics/a.png")));
     assert_eq!(config.fetch.hidden, ["gpu"]);
@@ -161,4 +164,50 @@ fn changes_are_noticed_even_behind_a_link() {
     fs::write(dir.0.join("themes/new.tmp"), "").expect("writable");
     fs::rename(dir.0.join("themes/new.tmp"), dir.0.join("themes/new.lua")).expect("movable");
     assert_eq!(changes.recv_timeout(wait), Ok(()));
+}
+
+/// Loads a layout with these contents.
+fn layout(source: &str) -> Result<Layout<Start>, String> {
+    let dir = Dir::new("");
+    fs::create_dir(dir.0.join("layouts")).expect("a new directory");
+    fs::write(dir.0.join("layouts/dev.lua"), source).expect("a new file");
+    load_layout(&dir.0, "dev").map_err(|error| error.to_string())
+}
+
+#[test]
+fn a_layout_becomes_a_tree() {
+    let pane = |cwd: Option<&str>, command: Option<&str>| {
+        Layout::Pane(Start { cwd: cwd.map(Into::into), command: command.map(Into::into) })
+    };
+    let nested = layout(
+        "return { split = 'right', ratio = 0.6, { cwd = '/usr', command = 'ls' },
+                  { split = 'down', {}, { command = 'top' } } }",
+    );
+    let below = Layout::split(Axis::Down, 0.5, pane(None, None), pane(None, Some("top")));
+    let tree = Layout::split(Axis::Right, 0.6, pane(Some("/usr"), Some("ls")), below);
+    assert_eq!(nested, Ok(tree));
+    // Three equal columns: a third, and two halves of the rest.
+    let rest = Layout::split(Axis::Right, 0.5, pane(None, None), pane(None, None));
+    let columns = Layout::split(Axis::Right, 1.0 / 3.0, pane(None, None), rest);
+    assert_eq!(layout("return { {}, {}, {} }"), Ok(columns));
+    assert_eq!(layout("return {}"), Ok(pane(None, None)));
+}
+
+#[test]
+fn mistakes_in_a_layout_say_where_they_are() {
+    for (source, message) in [
+        ("return { {} }", "layouts/dev.lua: a split needs at least two panes"),
+        ("return { ratio = 0.2, {}, {}, {} }", "layouts/dev.lua: ratio only works with two panes"),
+        ("return { {}, 5 }", "layouts/dev.lua: 2 must be a table, not 5"),
+        ("return { {}, { comand = 'ls' } }", "layouts/dev.lua: unknown setting 2.comand"),
+        ("return { {}, {}, cwd = '/' }", "layouts/dev.lua: unknown setting cwd"),
+        (
+            "return { {}, { cwd = '/no/such' } }",
+            "layouts/dev.lua: 2: cwd /no/such is not a directory with a full path",
+        ),
+    ] {
+        assert_eq!(layout(source), Err(message.to_owned()));
+    }
+    let missing = load_layout(Path::new("/no"), "dev").expect_err("does not exist").to_string();
+    assert_eq!(missing, "there is no /no/layouts/dev.lua");
 }

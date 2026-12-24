@@ -338,6 +338,8 @@ name = "extilon-config"
 version = "0.1.0"
 dependencies = [
  "extilon-core",
+ "extilon-layout",
+ "extilon-proto",
  "mlua",
  "rustix",
 ]

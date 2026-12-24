@@ -9,6 +9,7 @@
 //! complete [`Config`] or a [`ConfigError`] of one line for the user to read.
 
 mod files;
+mod layout;
 mod lua;
 mod section;
 mod theme;
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use extilon_core::terminal::{CursorShape, CursorStyle};
 
 pub use files::{directory, install_defaults};
+pub use layout::load_layout;
 pub use theme::Theme;
 pub use watch::watch;
 
@@ -67,6 +69,9 @@ pub struct Config {
     /// Keyboard shortcuts, in the notation of Qt (`Ctrl+Shift+T`). An empty
     /// one is switched off.
     pub keys: Vec<(&'static str, String)>,
+    /// The layouts that have a shortcut, each with its name for [`load_layout`]
+    /// and the keys.
+    pub layouts: Vec<(String, String)>,
 }
 
 /// The font of the grid.
@@ -166,6 +171,7 @@ impl Default for Config {
             },
             guard: GUARD.map(String::from).to_vec(),
             keys: KEYS.map(|(name, keys)| (name, keys.to_owned())).to_vec(),
+            layouts: Vec::new(),
         }
     }
 }
@@ -219,6 +225,9 @@ impl Config {
             for (name, shortcut) in &mut config.keys {
                 // `false` reads better than an empty string for "no shortcut".
                 *shortcut = keys.string_or_false(name)?.unwrap_or(std::mem::take(shortcut));
+            }
+            if let Some(layouts) = keys.section("layouts")? {
+                config.layouts = layouts.texts()?;
             }
             keys.finish()?;
         }

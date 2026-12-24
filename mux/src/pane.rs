@@ -264,8 +264,10 @@ impl Home {
         let mut program = Command::new(shell);
         program.env_clear().envs(self.env.iter().map(|(name, value)| (name, value)));
         if let Some(command) = command {
-            // Interactive, so that aliases and the PATH of .zshrc work.
-            program.args(["-i", "-c", command]);
+            // Interactive, so that aliases and the PATH of .zshrc work. Without
+            // the second line, shells replace themselves with the program, and
+            // it would no longer count as one that runs in a shell.
+            program.args(["-i", "-c", &format!("{command}\n:")]);
         }
         if let Some(cwd) = &self.cwd {
             program.current_dir(cwd);

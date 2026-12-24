@@ -15,16 +15,23 @@ pub(crate) struct Section {
     path: String,
     table: Table,
     known: Vec<&'static str>,
+    /// How many entries without a name were asked for.
+    items: usize,
 }
 
 impl Section {
     pub(crate) fn new(path: &str, table: Table) -> Self {
-        Self { path: path.to_owned(), table, known: Vec::new() }
+        Self { path: path.to_owned(), table, known: Vec::new(), items: 0 }
     }
 
     fn get(&mut self, name: &'static str) -> Result<Value, ConfigError> {
         self.known.push(name);
         self.table.get(name).map_err(one_line)
+    }
+
+    /// An error about the table as a whole.
+    pub(crate) fn error(&self, text: &str) -> ConfigError {
+        ConfigError::new(format!("{}{text}", self.path.replace('.', ": ")))
     }
 
     fn wrong(&self, name: &str, wanted: &str, found: &Value) -> ConfigError {
@@ -111,6 +118,36 @@ impl Section {
         }
     }
 
+    /// The tables in this one that have no name.
+    pub(crate) fn items(&mut self) -> Result<Vec<Self>, ConfigError> {
+        let mut items = Vec::new();
+        for value in self.table.sequence_values::<Value>() {
+            let place = format!("{}{}", self.path, items.len() + 1);
+            match value.map_err(one_line)? {
+                Value::Table(table) => items.push(Self::new(&format!("{place}."), table)),
+                other => return Err(self.wrong(&place, "a table", &other)),
+            }
+        }
+        self.items = items.len();
+        Ok(items)
+    }
+
+    /// Every entry as a pair of its name and a text.
+    pub(crate) fn texts(self) -> Result<Vec<(String, String)>, ConfigError> {
+        let mut texts = Vec::new();
+        for pair in self.table.pairs::<Value, Value>() {
+            let (name, value) = pair.map_err(one_line)?;
+            let name = name.to_string().unwrap_or_default();
+            match value {
+                Value::String(text) => texts.push((name, text.to_string_lossy())),
+                other => return Err(self.wrong(&name, "a text", &other)),
+            }
+        }
+        // Lua has no order of its own.
+        texts.sort();
+        Ok(texts)
+    }
+
     pub(crate) fn strings(
         &mut self,
         name: &'static str,
@@ -146,6 +183,9 @@ impl Section {
     pub(crate) fn finish(self) -> Result<(), ConfigError> {
         for pair in self.table.pairs::<Value, Value>() {
             let (key, _) = pair.map_err(one_line)?;
+            if key.as_usize().is_some_and(|index| (1..=self.items).contains(&index)) {
+                continue;
+            }
             let key = key.to_string().unwrap_or_default();
             if !self.known.contains(&key.as_str()) {
                 return Err(ConfigError::new(format!("unknown setting {}{key}", self.path)));

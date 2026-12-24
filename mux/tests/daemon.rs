@@ -165,6 +165,20 @@ impl Window {
         self.wait(|window| window.text(window.focus()).contains(text));
     }
 
+    /// Waits until this program is in the foreground of the pane in focus.
+    fn wait_for_program(&mut self, program: &str) {
+        let start = Instant::now();
+        loop {
+            self.send(ToDaemon::Measure(vec![self.focus()]));
+            let ToWindow::Processes { snapshot, .. } = self.answer() else { panic!("no answer") };
+            if snapshot.foreground.is_some_and(|(name, _)| name == program) {
+                return;
+            }
+            assert!(start.elapsed() < TIMEOUT, "{program} is not in the foreground");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn resize(&mut self, rows: u16, cols: u16) {
         let pane = self.focus();
         self.send(ToDaemon::Resize { pane, size: PaneSize { rows, cols, cell: (10, 20) } });
@@ -335,22 +349,26 @@ fn a_program_on_the_guard_list_is_not_closed_by_accident() {
     let mut window = daemon.window(Named::Any);
     let pane = window.focus();
     window.type_text("sleep 60\n");
-    let runs_sleep = |message| match message {
-        ToWindow::Processes { snapshot, .. } => {
-            snapshot.foreground.is_some_and(|(name, _)| name == "sleep")
-        }
-        _ => false,
-    };
-    while !runs_sleep({
-        window.send(ToDaemon::Measure(vec![pane]));
-        window.answer()
-    }) {}
+    window.wait_for_program("sleep");
     let target = Target::Pane(pane);
     window.send(ToDaemon::Close { target: target.clone(), anyway: false });
     let reason = "sleep is still running".into();
     assert_eq!(window.answer(), ToWindow::Risky { target: target.clone(), reason });
     window.send(ToDaemon::Close { target, anyway: true });
     assert_eq!(window.answer(), ToWindow::Ended);
+    daemon.finish();
+}
+
+#[test]
+fn a_command_of_a_layout_counts_as_a_program() {
+    let daemon = Daemon::start("command");
+    let start = Start { cwd: Some("/".into()), command: Some("sleep 60".into()) };
+    let mut window = daemon.window_with(Named::Any, start);
+    let pane = window.focus();
+    window.wait_for_program("sleep");
+    window.send(ToDaemon::Close { target: Target::Pane(pane), anyway: false });
+    assert!(matches!(window.answer(), ToWindow::Risky { .. }));
+    window.end();
     daemon.finish();
 }
 

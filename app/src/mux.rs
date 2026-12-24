@@ -7,6 +7,7 @@ use std::thread;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QRectF, QString, QVariant};
+use extilon_config::load_layout;
 use extilon_layout::{Axis, Direction, Layout, Rect};
 use extilon_proto::{Named, PaneId, Session, Start, Tab, Target, ToDaemon};
 
@@ -66,6 +67,10 @@ mod ffi {
 
         #[qinvokable]
         fn open_tab(self: &Self);
+
+        /// Opens a tab with the panes that a layout file describes.
+        #[qinvokable]
+        fn open_layout(self: Pin<&mut Self>, name: &QString);
 
         #[qinvokable]
         fn select_tab(self: &Self, index: i32);
@@ -246,6 +251,13 @@ impl ffi::Mux {
     fn open_tab(&self) {
         let layout = Layout::Pane(Start::default());
         client().send(&ToDaemon::NewTab { session: None, layout });
+    }
+
+    fn open_layout(self: Pin<&mut Self>, name: &QString) {
+        match load_layout(&extilon_config::directory(), &name.to_string()) {
+            Ok(layout) => client().send(&ToDaemon::NewTab { session: None, layout }),
+            Err(error) => self.notice(QString::from(&error.to_string())),
+        }
     }
 
     fn select_tab(&self, index: i32) {
