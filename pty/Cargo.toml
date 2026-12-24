@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "extilon-pty"
+description = "Spawns the shell on a pseudo-terminal and moves bytes both ways"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rustix.workspace = true
+
+[lints]
+workspace = true

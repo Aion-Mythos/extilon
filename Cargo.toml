@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[workspace]
+resolver = "3"
+members = ["pty", "core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+extilon-pty = { path = "pty" }
+extilon-core = { path = "core" }
+extilon-procwatch = { path = "procwatch" }
+extilon-config = { path = "config" }
+extilon-render = { path = "render" }
+unicode-width = "0.2"
+rustix = { version = "1.1", features = ["fs", "process", "pty", "termios", "event", "stdio"] }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
