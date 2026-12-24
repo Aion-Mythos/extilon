@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "extilon"
+description = "A terminal emulator for Wayland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+extilon-config.workspace = true
+extilon-core.workspace = true
+extilon-procwatch.workspace = true
+extilon-pty.workspace = true
+extilon-render.workspace = true
+rustix.workspace = true
+cxx.workspace = true
+cxx-qt.workspace = true
+cxx-qt-lib.workspace = true
+
+[build-dependencies]
+cxx-qt-build.workspace = true
+
+[lints]
+workspace = true

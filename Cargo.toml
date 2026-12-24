@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [workspace]
 resolver = "3"
-members = ["pty", "core", "render"]
+members = ["pty", "core", "config", "procwatch", "render", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,13 +16,17 @@ extilon-procwatch = { path = "procwatch" }
 extilon-config = { path = "config" }
 extilon-render = { path = "render" }
 unicode-width = "0.2"
+mlua = { version = "0.12", default-features = false, features = ["luajit"] }
 cxx = "1.0"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }
+cxx-qt-build = "0.10"
 freetype-rs = "0.38" # must use the same freetype-sys as harfbuzz-sys
 harfbuzz-sys = { version = "0.8", default-features = false, features = ["freetype"] }
 yeslogic-fontconfig-sys = "6.0"
 cxx-build = "1.0"
 pkg-config = "0.3"
-rustix = { version = "1.1", features = ["fs", "process", "pty", "termios", "event", "stdio"] }
+rustix = { version = "1.1", features = ["event", "fs", "param", "process", "pty", "stdio", "system", "termios"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"
