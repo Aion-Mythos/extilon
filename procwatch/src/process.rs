@@ -3,8 +3,10 @@
 
 use std::fs;
 
+use serde::{Deserialize, Serialize};
+
 /// What `/proc/<pid>` says about a process.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Process {
     /// Its ID.
     pub pid: i32,

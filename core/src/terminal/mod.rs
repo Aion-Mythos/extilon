@@ -11,10 +11,12 @@
 //! - `sgr.rs`: colours and attributes
 //! - `osc.rs`: title, colour queries and clipboard
 //! - `charset.rs`: the line-drawing character set
+//! - `mirror.rs`: keeping a copy of a terminal in another process
 
 mod charset;
 mod dispatch;
 mod edit;
+mod mirror;
 mod modes;
 mod osc;
 mod sgr;
@@ -23,8 +25,10 @@ mod tests;
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar;
 
+pub use mirror::{Mirror, Patch, Run, State, Update};
 pub use modes::{Modes, MouseMode};
 
 use crate::cell::{Cell, Flags};
@@ -54,7 +58,7 @@ pub enum Event {
 }
 
 /// Shape of the cursor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CursorShape {
     /// Covers the whole cell.
     #[default]
@@ -66,7 +70,7 @@ pub enum CursorShape {
 }
 
 /// Shape of the cursor and whether it blinks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CursorStyle {
     /// The shape.
     pub shape: CursorShape,
@@ -168,6 +172,9 @@ pub struct Terminal {
     cell_size: (u16, u16),
     replies: Vec<u8>,
     events: Vec<Event>,
+    /// Kitty keyboard flags, if this is a copy of another terminal. It only
+    /// needs those in use, not the whole stack.
+    keyboard_of_original: Option<u8>,
 }
 
 impl Terminal {
@@ -195,6 +202,7 @@ impl Terminal {
             cell_size: (0, 0),
             replies: Vec::new(),
             events: Vec::new(),
+            keyboard_of_original: None,
         }
     }
 
@@ -249,12 +257,12 @@ impl Terminal {
 
     /// Number of rows on the screen.
     pub fn rows(&self) -> usize {
-        self.primary.grid.rows()
+        self.grid().rows()
     }
 
     /// Number of columns.
     pub fn cols(&self) -> usize {
-        self.primary.grid.cols()
+        self.grid().cols()
     }
 
     /// The grid that is showing.
@@ -277,7 +285,10 @@ impl Terminal {
         KeyModes {
             app_cursor: self.modes.app_cursor,
             newline: self.modes.newline,
-            kitty: self.screen().keyboard.last().copied().unwrap_or(0),
+            kitty: self
+                .keyboard_of_original
+                .or_else(|| self.screen().keyboard.last().copied())
+                .unwrap_or(0),
         }
     }
 

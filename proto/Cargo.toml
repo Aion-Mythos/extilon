@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "extilon-proto"
+description = "The messages between extilon-mux and its windows, and how they travel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+extilon-core.workspace = true
+extilon-layout.workspace = true
+extilon-procwatch.workspace = true
+postcard.workspace = true
+rustix.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

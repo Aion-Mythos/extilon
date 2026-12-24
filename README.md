@@ -47,6 +47,8 @@ for its process tree and to pause its program.
 | --- | --- |
 | `pty` | Starts the shell and carries bytes both ways |
 | `core` | Understands escape sequences and keeps the grid; no Qt |
+| `layout` | The tree of panes in a tab; no Qt |
+| `proto` | The messages between the daemon and its windows (not used by the window yet) |
 | `procwatch` | Reads `/proc` and `/sys`; no Qt |
 | `config` | Runs `init.lua` and checks it; no Qt |
 | `render` | Turns the grid into one draw call for the scene graph |

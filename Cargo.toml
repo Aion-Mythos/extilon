@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [workspace]
 resolver = "3"
-members = ["pty", "core", "config", "procwatch", "render", "app"]
+members = ["pty", "core", "layout", "config", "procwatch", "proto", "render", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,9 +13,13 @@ license = "GPL-3.0-or-later"
 extilon-pty = { path = "pty" }
 extilon-core = { path = "core" }
 extilon-procwatch = { path = "procwatch" }
+extilon-layout = { path = "layout" }
+extilon-proto = { path = "proto" }
 extilon-config = { path = "config" }
 extilon-render = { path = "render" }
 unicode-width = "0.2"
+serde = { version = "1.0", features = ["derive", "rc"] }
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 mlua = { version = "0.12", default-features = false, features = ["luajit"] }
 cxx = "1.0"
 cxx-qt = "0.10"
@@ -26,7 +30,7 @@ harfbuzz-sys = { version = "0.8", default-features = false, features = ["freetyp
 yeslogic-fontconfig-sys = "6.0"
 cxx-build = "1.0"
 pkg-config = "0.3"
-rustix = { version = "1.1", features = ["event", "fs", "param", "process", "pty", "stdio", "system", "termios"] }
+rustix = { version = "1.1", features = ["event", "fs", "net", "param", "process", "pty", "stdio", "system", "termios"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"

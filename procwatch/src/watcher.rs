@@ -4,11 +4,13 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
+
 use crate::net::{self, Listener};
 use crate::process::{Process, tree};
 
 /// What a process, or several together, use at the moment.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Usage {
     /// Percent of one processor core, so 200 means two busy cores.
     pub cpu: f64,
@@ -17,7 +19,7 @@ pub struct Usage {
 }
 
 /// A line of the process tree.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     /// The process.
     pub process: Process,
@@ -28,7 +30,7 @@ pub struct Node {
 }
 
 /// The state of a tab at one moment.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     /// Name of the program in the foreground, and what it uses together with
     /// the programs it started. `None` while only the shell is there.

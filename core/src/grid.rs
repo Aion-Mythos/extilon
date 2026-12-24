@@ -21,6 +21,8 @@
 
 use std::collections::VecDeque;
 
+use serde::{Deserialize, Serialize};
+
 use crate::cell::{Cell, Flags};
 use crate::color::Color;
 
@@ -58,7 +60,7 @@ impl Row {
 }
 
 /// A position on the screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Position {
     /// Row, counted from the top of the screen.
     pub row: usize,
@@ -76,6 +78,8 @@ pub struct Grid {
     /// Number of rows that were ever dropped from the top of the scrollback.
     /// Row `i` of `lines` has the ID `dropped + i`.
     dropped: LineId,
+    /// Counts how often the rows got new IDs, which only reflow does.
+    renumbered: u64,
 }
 
 impl Grid {
@@ -84,7 +88,7 @@ impl Grid {
         let (rows, cols) = (rows.max(1), cols.max(1));
         let lines =
             std::iter::repeat_with(|| Row::blank(cols, Color::Default)).take(rows).collect();
-        Self { lines, rows, cols, max_scrollback, dropped: 0 }
+        Self { lines, rows, cols, max_scrollback, dropped: 0, renumbered: 0 }
     }
 
     /// Number of rows on the screen.
@@ -130,6 +134,49 @@ impl Grid {
     /// Finds a row by its ID, unless it has been dropped.
     pub fn line(&self, id: LineId) -> Option<&Row> {
         self.lines.get(usize::try_from(id.checked_sub(self.dropped)?).ok()?)
+    }
+
+    /// Changes whenever the rows get new IDs, and old ones lose their meaning.
+    pub(crate) fn numbering(&self) -> u64 {
+        self.renumbered
+    }
+
+    // --- Copying another grid, see `mirror` ---------------------------------
+
+    /// Takes over the size and place of another grid's screen: its top row has
+    /// the ID `top`, and its oldest row the ID `first`. With `restart`, all
+    /// rows so far are forgotten.
+    pub(crate) fn follow(
+        &mut self,
+        size: (usize, usize),
+        first: LineId,
+        top: LineId,
+        restart: bool,
+    ) {
+        if restart {
+            self.lines.clear();
+            self.dropped = top;
+        }
+        (self.rows, self.cols) = (size.0.max(1), size.1.max(1));
+        let excess = first.saturating_sub(self.dropped).min(self.lines.len() as LineId);
+        self.lines.drain(..excess as usize);
+        // More rows than the copy has may have gone by since the last time.
+        self.dropped = self.dropped.max(first);
+        let count = top.saturating_sub(self.dropped) as usize + self.rows;
+        self.lines.resize_with(count, Row::default);
+    }
+
+    /// Finds a row by its ID, to change it.
+    pub(crate) fn line_mut(&mut self, id: LineId) -> Option<&mut Row> {
+        self.lines.get_mut(usize::try_from(id.checked_sub(self.dropped)?).ok()?)
+    }
+
+    /// Adds a row that is older than all others.
+    pub(crate) fn push_older(&mut self, row: Row) {
+        if let Some(id) = self.dropped.checked_sub(1) {
+            self.dropped = id;
+            self.lines.push_front(row);
+        }
     }
 
     /// Changes how much scrollback is kept, dropping what is now too much.
@@ -232,6 +279,7 @@ impl Grid {
 
         if cols != self.cols {
             if reflow {
+                self.renumbered += 1;
                 [(top, _), (index, col)] = self.reflow(cols, [(top, 0), (index, col)]);
             } else {
                 for row in &mut self.lines {

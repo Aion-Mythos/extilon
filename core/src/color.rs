@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Colours, and the palette that turns a cell's colour into a real one.
 
+use serde::{Deserialize, Serialize};
+
 /// A 24-bit colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Rgb {
     /// Red.
     pub r: u8,
@@ -61,7 +63,7 @@ impl std::fmt::Display for Rgb {
 ///
 /// Cells keep this form instead of the final colour, so that a theme change
 /// also recolours text that is already on the screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Color {
     /// The theme's own foreground or background.
     #[default]
@@ -73,9 +75,10 @@ pub enum Color {
 }
 
 /// The colours that the renderer and colour queries use.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Palette {
     /// The 256 indexed colours.
+    #[serde(with = "table")]
     pub colors: [Rgb; 256],
     /// Default text colour.
     pub foreground: Rgb,
@@ -132,6 +135,23 @@ impl Default for Palette {
             0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
         ];
         Self::new(ansi.map(Rgb::hex), Rgb::hex(0xe5e5e5), Rgb::hex(0x000000))
+    }
+}
+
+/// Serde only knows arrays of up to 32 items, so the table travels as a list.
+mod table {
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::Rgb;
+
+    pub(super) fn serialize<S: Serializer>(colors: &[Rgb; 256], to: S) -> Result<S::Ok, S::Error> {
+        colors.as_slice().serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<[Rgb; 256], D::Error> {
+        let colors = Vec::<Rgb>::deserialize(from)?;
+        colors.try_into().map_err(|_| D::Error::custom("a palette has 256 colours"))
     }
 }
 

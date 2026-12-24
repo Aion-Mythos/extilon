@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One character cell and its attributes.
 
+use serde::{Deserialize, Serialize};
+
 use crate::color::Color;
 
 /// Text attributes and cell markers, packed into 16 bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Flags(u16);
 
 impl Flags {
@@ -101,7 +103,7 @@ pub enum Underline {
 
 /// What a click on a cell does. Only the built-in fetch creates these;
 /// programs in the terminal cannot.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     /// Copy this text to the clipboard.
     Copy(String),
@@ -110,7 +112,7 @@ pub enum Action {
 }
 
 /// One tile of an image: the part that covers a single cell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ImageTile {
     /// Column of the tile within the image.
     pub col: u16,
@@ -120,7 +122,7 @@ pub struct ImageTile {
 
 /// Rarely needed cell data. It lives on the heap so that plain cells stay
 /// small.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Extra {
     /// Accents and other marks drawn on top of the character.
     pub combining: String,

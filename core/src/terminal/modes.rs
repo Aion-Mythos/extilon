@@ -3,10 +3,12 @@
 
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
+
 use super::{CursorStyle, Terminal};
 
 /// Which mouse events the program wants to hear about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Default, Serialize, Deserialize)]
 pub enum MouseMode {
     /// None. The mouse selects text.
     #[default]
@@ -22,7 +24,7 @@ pub enum MouseMode {
 }
 
 /// Every on/off setting.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Modes {
     /// Arrow keys send `ESC O A` instead of `ESC [ A`.
     pub app_cursor: bool,
@@ -51,6 +53,7 @@ pub struct Modes {
     /// Mode 3 (132 columns) is allowed to clear the screen.
     pub(crate) allow_columns: bool,
     /// Set while the program is in the middle of drawing a frame.
+    #[serde(skip)]
     pub(crate) sync_since: Option<Instant>,
 }
 
