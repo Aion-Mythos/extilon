@@ -28,6 +28,14 @@ mod ffi {
         atlas_size: u32,
     }
 
+    /// Where the cursor is, in logical pixels.
+    struct CursorArea {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    }
+
     extern "Rust" {
         type Painter;
         fn new_painter() -> Box<Painter>;
@@ -42,6 +50,7 @@ mod ffi {
         ) -> Frame;
         fn vertices(self: &Painter) -> &[Vertex];
         fn atlas_bytes(self: &Painter) -> &[u8];
+        fn cursor_area(self: &Painter) -> CursorArea;
     }
 
     unsafe extern "C++" {
@@ -52,12 +61,15 @@ mod ffi {
         /// The Rust half of the item.
         fn painter(self: Pin<&mut GridItem>) -> &mut Painter;
 
+        /// Asks Qt to draw a new frame.
+        fn request_frame(self: Pin<&mut GridItem>);
+
         fn load_image(path: &str, width: u32, height: u32) -> Vec<u8>;
     }
 }
 
 pub use ffi::GridItem;
-pub(crate) use ffi::{Frame, Vertex, load_image};
+pub(crate) use ffi::{CursorArea, Frame, Vertex, load_image};
 
 fn new_painter() -> Box<Painter> {
     Box::default()

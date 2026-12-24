@@ -72,7 +72,7 @@ impl Pixels {
     ) -> Self {
         let mut data = Vec::with_capacity(width as usize * height as usize * BPP);
         for row in rows.take(height as usize) {
-            for bgra in row[..width as usize * BPP].chunks_exact(BPP) {
+            for bgra in row[..width as usize * BPP].as_chunks::<BPP>().0 {
                 data.extend_from_slice(&[bgra[2], bgra[1], bgra[0], bgra[3]]);
             }
         }
@@ -99,7 +99,9 @@ impl Pixels {
         for y in 0..other.height {
             let start = self.offset(left, top + y);
             let target = &mut self.data[start..start + other.width as usize * BPP];
-            for (under, over) in target.chunks_exact_mut(BPP).zip(other.row(y).chunks_exact(BPP)) {
+            for (under, over) in
+                target.as_chunks_mut::<BPP>().0.iter_mut().zip(other.row(y).as_chunks::<BPP>().0)
+            {
                 let keep = 255 - u16::from(over[3]);
                 for (a, b) in under.iter_mut().zip(over) {
                     *a = (u16::from(*b) + u16::from(*a) * keep / 255).min(255) as u8;

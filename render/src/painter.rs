@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use extilon_core::cell::{Cell, Extra, Flags, ImageTile, Underline};
+use extilon_core::cell::{Cell, Flags, ImageTile, Underline};
 use extilon_core::color::{Color, Palette, Rgb};
 use extilon_core::grid::{LineId, Row};
 use extilon_core::selection::Point;
@@ -17,7 +17,7 @@ use extilon_core::terminal::{CursorShape, Terminal};
 
 use crate::atlas::{Atlas, Slot};
 use crate::boxdraw;
-use crate::bridge::{Frame, Vertex, load_image};
+use crate::bridge::{CursorArea, Frame, Vertex, load_image};
 use crate::fonts::{Fonts, Glyph, Metrics, Style};
 use crate::pixels::Pixels;
 
@@ -137,6 +137,23 @@ impl Painter {
 
     pub(crate) fn atlas_bytes(&self) -> &[u8] {
         self.canvas.atlas.bytes()
+    }
+
+    pub(crate) fn cursor_area(&self) -> CursorArea {
+        let at = self
+            .terminal
+            .as_ref()
+            .map(|t| t.lock().unwrap_or_else(PoisonError::into_inner).cursor());
+        let at = at.unwrap_or_default();
+        let scale = self.canvas.scale;
+        let (width, height) =
+            (self.metrics.cell_width as f32 / scale, self.metrics.cell_height as f32 / scale);
+        CursorArea {
+            x: self.view.padding + at.col as f32 * width,
+            y: self.view.padding + at.row as f32 * height,
+            width,
+            height,
+        }
     }
 
     /// Builds the vertex list. Sizes and the origin are in physical pixels.
@@ -486,8 +503,7 @@ impl FrameBuilder<'_> {
     fn lines(&mut self, x: i32, y: i32, cell: &Cell, text: Rgb) {
         let Metrics { cell_width, baseline, underline_top, line_width, .. } = self.metrics;
         let (width, thick) = (cell_width as i32, line_width as i32);
-        let own_color =
-            cell.extra.as_ref().map_or(Color::Default, |e: &Box<Extra>| e.underline_color);
+        let own_color = cell.extra.as_ref().map_or(Color::Default, |extra| extra.underline_color);
         let color = if own_color == Color::Default { text } else { self.palette.text(own_color) };
         match cell.flags.underline() {
             Underline::None => {}
@@ -587,9 +603,11 @@ mod tests {
 
     fn paint(input: &str, view: View) -> Painter {
         let mut terminal = Terminal::new(3, 10, 0);
-        let mut palette = Palette::default();
-        palette.foreground = Rgb::hex(0xffffff);
-        palette.cursor = Rgb::hex(0x00ff00);
+        let palette = Palette {
+            foreground: Rgb::hex(0xffffff),
+            cursor: Rgb::hex(0x00ff00),
+            ..Palette::default()
+        };
         terminal.set_palette(palette);
         terminal.feed(input.as_bytes());
         let mut painter = Painter::default();

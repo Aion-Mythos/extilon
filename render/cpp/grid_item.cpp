@@ -2,6 +2,7 @@
 #include "grid_item.h"
 
 #include <QtGui/QImageReader>
+#include <QtGui/QInputMethodEvent>
 #include <QtGui/QPainter>
 #include <QtQuick/QQuickWindow>
 #include <QtQuick/QSGGeometryNode>
@@ -147,13 +148,31 @@ static void initShaders()
     Q_INIT_RESOURCE(shaders);
 }
 
-GridItem::GridItem(QQuickItem *parent) : QQuickItem(parent), m_painter(new_painter())
+GridItem::GridItem(QObject *parent) : QQuickItem(qobject_cast<QQuickItem *>(parent)), m_painter(new_painter())
 {
     initShaders();
     setFlag(ItemHasContents);
+    setFlag(ItemAcceptsInputMethod);
 }
 
 GridItem::~GridItem() = default;
+
+void GridItem::composed(const QString &, const QString &) { }
+
+void GridItem::inputMethodEvent(QInputMethodEvent *event)
+{
+    composed(event->commitString(), event->preeditString());
+    event->accept();
+}
+
+QVariant GridItem::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+    if (query != Qt::ImCursorRectangle)
+        return QQuickItem::inputMethodQuery(query);
+    // Tells the input method where to put its list of suggestions.
+    const CursorArea area = m_painter->cursor_area();
+    return QRectF(area.x, area.y, area.width, area.height);
+}
 
 QSGNode *GridItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 {

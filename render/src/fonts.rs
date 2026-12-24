@@ -234,7 +234,7 @@ fn measure(face: &Face) -> Option<Metrics> {
     let baseline = round(size.ascender);
     let cell_height = (baseline - round(size.descender)).max(1) as u32;
 
-    let scale = |units: i16| i64::from(units) * size.y_scale >> 16;
+    let scale = |units: i16| (i64::from(units) * size.y_scale) >> 16;
     let line_width = round(scale(face.underline_thickness())).max(1) as u32;
     // The font gives the middle of the line, as a distance above the baseline.
     let middle = round(scale(face.underline_position()));

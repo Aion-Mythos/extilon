@@ -14,12 +14,22 @@ struct Painter;
 /// used by deriving from its C++ classes.
 class GridItem : public QQuickItem {
 public:
-    explicit GridItem(QQuickItem *parent = nullptr);
+    explicit GridItem(QObject *parent = nullptr);
     ~GridItem() override;
 
     Painter &painter() { return *m_painter; }
 
+    /// Asks Qt to draw a new frame. Many calls still give one frame.
+    void request_frame() { update(); }
+
+    /// Called with text from an input method: what is finished, and what is
+    /// still being composed.
+    virtual void composed(const QString &commit, const QString &preedit);
+
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+
 protected:
+    void inputMethodEvent(QInputMethodEvent *event) override;
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *data) override;
 
 private:
