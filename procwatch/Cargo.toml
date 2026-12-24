@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "extilon-procwatch"
+description = "Reads /proc and /sys: what runs in a tab, and what the computer is"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rustix.workspace = true
+
+[lints]
+workspace = true
