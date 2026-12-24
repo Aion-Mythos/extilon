@@ -17,9 +17,11 @@ fn main() {
         .qt_module("Quick")
         .include_dir(render)
         .include_dir("cpp")
+        .file("src/settings.rs")
         .file("src/view.rs")
         .file("src/desktop.rs")
         .cpp_file("cpp/desktop.cpp")
+        .qrc("assets/assets.qrc")
         .build();
     println!("cargo::rerun-if-changed=qml");
     println!("cargo::rerun-if-changed=cpp");

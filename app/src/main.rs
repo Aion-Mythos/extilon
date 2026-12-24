@@ -6,19 +6,28 @@
 //! that each own a shell (`session.rs`).
 
 mod desktop;
+mod fetch;
 mod keymap;
 mod session;
+mod settings;
 mod view;
+mod worker;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 fn main() {
+    if let Err(error) = extilon_config::install_defaults(&extilon_config::directory()) {
+        eprintln!("extilon: cannot write an example configuration: {error}");
+    }
+    settings::load();
+
     // The shell needs about as long to start as Qt does, so both start at
     // once. If it fails, the view tries again and reports the error.
-    if let Ok(session) = session::Session::start(None, 10_000) {
+    if let Ok(session) = view::start_session(true) {
         view::set_first_session(session);
     }
 
+    desktop::use_full_colors();
     let mut app = QGuiApplication::new();
     if let Some(mut app) = app.as_mut() {
         app.as_mut().set_application_name(&QString::from("Extilon"));

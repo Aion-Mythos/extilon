@@ -17,10 +17,16 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use extilon_config::Config;
 use extilon_core::terminal::{Event, Terminal};
-use extilon_pty::{Pty, PtySize, default_shell};
+use extilon_procwatch::{Snapshot, Watcher, risk, stop_order};
+use extilon_pty::{Pty, PtySize, default_shell, signal_group};
 use extilon_render::SharedTerminal;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::process::Signal;
+
+use crate::fetch::Fetch;
+use crate::worker;
 
 /// Size until the window knows better, which is before the shell is ready.
 const FIRST_SIZE: PtySize = PtySize { rows: 24, cols: 80, width_px: 0, height_px: 0 };
@@ -58,14 +64,22 @@ pub(crate) struct Session {
     bell: Arc<Bell>,
     exited: Arc<AtomicBool>,
     size: PtySize,
+    watcher: Arc<Mutex<Watcher>>,
+    /// The process groups that a pause has stopped, in that order.
+    paused: Vec<u32>,
 }
 
 impl Session {
-    /// Starts the user's shell in `cwd`, keeping `scrollback` rows of history.
-    pub(crate) fn start(cwd: Option<&Path>, scrollback: usize) -> io::Result<Self> {
+    /// Starts the user's shell in `cwd`, or in the directory of this process.
+    pub(crate) fn start(cwd: Option<&Path>, config: &Config) -> io::Result<Self> {
         let pty = Pty::spawn(default_shell().as_os_str(), cwd, FIRST_SIZE)?;
         let (rows, cols) = (FIRST_SIZE.rows.into(), FIRST_SIZE.cols.into());
-        let terminal = Arc::new(Mutex::new(Terminal::new(rows, cols, scrollback)));
+        let mut terminal = Terminal::new(rows, cols, config.scrollback);
+        // Programs may ask for the colours before the window is there.
+        terminal.set_palette(config.theme.palette.clone());
+        terminal.set_default_cursor_style(config.cursor);
+        let terminal = Arc::new(Mutex::new(terminal));
+        let watcher = Arc::new(Mutex::new(Watcher::new(pid(pty.shell_pid()))));
         let bell = Arc::new(Bell::default());
         let exited = Arc::new(AtomicBool::new(false));
         let (input, queue) = mpsc::channel();
@@ -87,7 +101,16 @@ impl Session {
             ended.store(true, Ordering::Release);
             bell.ring();
         })?;
-        Ok(Self { pty, terminal, input, bell, exited, size: FIRST_SIZE })
+        Ok(Self {
+            pty,
+            terminal,
+            input,
+            bell,
+            exited,
+            size: FIRST_SIZE,
+            watcher,
+            paused: Vec::new(),
+        })
     }
 
     /// Calls `wake` from another thread whenever there is something new. The
@@ -111,9 +134,75 @@ impl Session {
         self.exited.load(Ordering::Acquire)
     }
 
-    pub(crate) fn pty(&self) -> &Pty {
-        &self.pty
+    /// Applies changed settings.
+    pub(crate) fn configure(&self, config: &Config) {
+        let mut terminal = self.terminal();
+        terminal.set_palette(config.theme.palette.clone());
+        terminal.set_default_cursor_style(config.cursor);
+        terminal.set_scrollback(config.scrollback);
     }
+
+    /// Writes the fetch above the prompt, once it is ready. The shell does not
+    /// wait for it.
+    pub(crate) fn show_fetch(&self, config: Arc<Config>) {
+        let (terminal, bell) = (Arc::clone(&self.terminal), Arc::clone(&self.bell));
+        // Not on the worker: a slow function of the user would hold up the
+        // meters of all tabs.
+        thread::spawn(move || {
+            let fetch = Fetch::gather(&config);
+            let mut terminal = lock(&terminal);
+            let rows = fetch.rows(terminal.cols());
+            if terminal.insert_above_prompt(rows) {
+                drop(terminal);
+                bell.ring();
+            }
+        });
+    }
+
+    // --- Processes ------------------------------------------------------------
+
+    /// Measures the processes in the background and hands the result to
+    /// `done`, on another thread.
+    pub(crate) fn measure(&self, done: impl FnOnce(Snapshot) + Send + 'static) {
+        let foreground = self.pty.foreground_pgid().map(pid);
+        let watcher = Arc::clone(&self.watcher);
+        worker::run(move || done(lock(&watcher).measure(foreground)));
+    }
+
+    /// What closing this session would interrupt, if it is on the list.
+    pub(crate) fn risk(&self, guard: &[String]) -> Option<String> {
+        risk(pid(self.pty.shell_pid()), guard)
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        !self.paused.is_empty()
+    }
+
+    /// Freezes the program in the foreground.
+    pub(crate) fn pause(&mut self) -> io::Result<()> {
+        let Some(foreground) = self.pty.foreground_pgid() else { return Ok(()) };
+        for group in stop_order(pid(self.pty.shell_pid()), pid(foreground)) {
+            let group = group.unsigned_abs();
+            if let Err(error) = signal_group(group, Signal::STOP) {
+                // Programs of root refuse. Then nothing should stay stopped.
+                self.resume();
+                return Err(error);
+            }
+            self.paused.push(group);
+        }
+        Ok(())
+    }
+
+    /// Lets everything continue that [`Self::pause`] has stopped.
+    pub(crate) fn resume(&mut self) {
+        // Backwards: see `stop_order`.
+        while let Some(group) = self.paused.pop() {
+            // Fails if the program was killed in the meantime.
+            let _ = signal_group(group, Signal::CONT);
+        }
+    }
+
+    // --- Terminal -------------------------------------------------------------
 
     /// The terminal, locked. Keep it only briefly, because output waits.
     pub(crate) fn terminal(&self) -> MutexGuard<'_, Terminal> {
@@ -198,6 +287,11 @@ fn write_loop(mut pty: File, queue: &Receiver<Vec<u8>>) {
     }
 }
 
+/// The kernel's process IDs are signed, but always positive.
+fn pid(id: u32) -> i32 {
+    id.cast_signed()
+}
+
 /// Locks a mutex. If another thread panicked while holding it, the terminal
 /// may show something odd, but closing the window would be worse.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -231,7 +325,8 @@ mod tests {
 
     #[test]
     fn a_shell_runs_answers_queries_and_exits() {
-        let mut session = Session::start(Some(Path::new("/")), 100).expect("shell starts");
+        let mut session =
+            Session::start(Some(Path::new("/")), &Config::default()).expect("shell starts");
         let (sender, woken) = mpsc::channel();
         session.set_waker(move || {
             let _ = sender.send(());
@@ -243,5 +338,35 @@ mod tests {
         assert!(woken.try_recv().is_ok());
         session.write(b"\x03exit\n".to_vec());
         assert!(wait_for(|| session.has_exited()));
+    }
+
+    #[test]
+    fn a_paused_program_stands_still_and_the_shell_does_not_notice() {
+        let mut session = Session::start(None, &Config::default()).expect("shell starts");
+        session.resize(40, 200, (10, 20));
+        let shell = session.pty.foreground_pgid();
+        session.write(
+            b"i=0; while [ $i -lt 9999 ]; do i=$((i+1)); echo n=$i; sleep 0.01; done\n".to_vec(),
+        );
+        assert!(wait_for(|| screen(&session).contains("n=20")), "{}", screen(&session));
+
+        session.pause().expect("our own processes");
+        assert!(session.is_paused());
+        thread::sleep(Duration::from_millis(100));
+        let before = screen(&session);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(screen(&session), before);
+
+        session.resume();
+        assert!(wait_for(|| screen(&session) != before));
+        assert!(!screen(&session).contains("uspended") && !screen(&session).contains("topped"));
+        assert!(shell.is_some());
+    }
+
+    #[test]
+    fn the_fetch_appears_above_the_prompt() {
+        let session = Session::start(None, &Config::default()).expect("shell starts");
+        session.show_fetch(Arc::new(Config::default()));
+        assert!(wait_for(|| screen(&session).contains("Kernel")), "{}", screen(&session));
     }
 }

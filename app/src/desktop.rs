@@ -8,10 +8,11 @@ mod ffi {
         type QString = cxx_qt_lib::QString;
 
         include!("desktop.h");
+        fn use_full_colors();
         fn set_clipboard(text: &QString, primary: bool);
         fn clipboard(primary: bool) -> QString;
         fn open_url(url: &QString);
     }
 }
 
-pub(crate) use ffi::{clipboard, open_url, set_clipboard};
+pub(crate) use ffi::{clipboard, open_url, set_clipboard, use_full_colors};

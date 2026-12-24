@@ -3,6 +3,9 @@
 
 #include <QtCore/QString>
 
+/// Asks for 8 bits per colour. Has to come before the application object.
+void use_full_colors();
+
 /// Puts text on the clipboard, or on the primary selection, which is what the
 /// middle mouse button pastes.
 void set_clipboard(const QString &text, bool primary);

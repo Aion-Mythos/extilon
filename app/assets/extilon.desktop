@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Extilon
+GenericName=Terminal
+Comment=A terminal emulator for Wayland
+Exec=extilon
+Icon=extilon
+Categories=System;TerminalEmulator;Qt;
+Keywords=shell;prompt;command;commandline;
+StartupWMClass=extilon

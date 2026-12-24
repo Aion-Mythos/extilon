@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- A prompt and its mirror image make an X. -->
+  <g fill="none" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#89b4fa" d="M44 44 L116 128 L44 212"/>
+    <path stroke="#cba6f7" d="M212 44 L140 128 L212 212"/>
+  </g>
+</svg>

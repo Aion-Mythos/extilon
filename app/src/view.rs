@@ -4,21 +4,25 @@
 //! It draws through its base class `GridItem`, and passes keys, mouse events
 //! and sizes from QML on to the session.
 
+use std::io;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use cxx_qt::casting::Upcast;
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
+use extilon_config::FetchShow;
+use extilon_core::cell::Action;
 use extilon_core::input::{
     KeyKind, Mods, MouseButton, MouseEvent, MouseKind, encode_key, encode_mouse, encode_paste,
 };
 use extilon_core::selection::Granularity;
 use extilon_core::terminal::{Event, MouseMode};
-use extilon_render::{GridItem, Painter};
+use extilon_procwatch::{Listener, Node, Snapshot, Usage};
+use extilon_render::{GridItem, Painter, View};
 
 use crate::session::Session;
-use crate::{desktop, keymap};
+use crate::{desktop, fetch, keymap, settings};
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -26,22 +30,42 @@ mod ffi {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
 
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
+
+        include!("cxx-qt-lib/qlist.h");
+        #[rust_name = "QListQVariant"]
+        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+
         include!("grid_item.h");
         type GridItem = extilon_render::GridItem;
     }
 
+    #[auto_cxx_name]
     extern "RustQt" {
         #[qobject]
         #[qml_element]
         #[base = GridItem]
         #[qproperty(QString, title)]
         #[qproperty(bool, focused, READ, WRITE = set_focused, NOTIFY)]
-        #[qproperty(bool, cursor_blinks, cxx_name = "cursorBlinks")]
+        #[qproperty(bool, cursor_blinks)]
+        #[qproperty(bool, over_link)]
+        #[qproperty(QString, program)]
+        #[qproperty(QString, meter)]
+        #[qproperty(QStringList, ports)]
+        #[qproperty(bool, root)]
+        #[qproperty(bool, paused)]
+        #[qproperty(bool, tree_open)]
+        #[qproperty(QListQVariant, tree)]
         type TerminalView = super::TerminalViewRust;
 
-        /// Starts the shell. `beside` is the tab whose directory to start in.
+        /// Starts the shell. `first` is true for the first tab of a window.
         #[qinvokable]
-        fn start(self: Pin<&mut Self>);
+        fn start(self: Pin<&mut Self>, first: bool);
+
+        /// Applies changed settings. Has to be followed by `relayout`.
+        #[qinvokable]
+        fn apply_settings(self: Pin<&mut Self>);
 
         /// Fits the grid to the item, which has `scale` physical pixels per
         /// logical one.
@@ -55,12 +79,34 @@ mod ffi {
         #[qsignal]
         fn bell(self: Pin<&mut Self>);
 
+        /// Something the user should know, in one line.
+        #[qsignal]
+        fn notice(self: Pin<&mut Self>, text: QString);
+
+        /// Measures the processes once and updates the properties about them.
         #[qinvokable]
-        #[cxx_name = "setFocused"]
+        fn poll(self: &Self);
+
+        /// What closing this tab would interrupt, or an empty text.
+        #[qinvokable]
+        fn close_risk(self: &Self) -> QString;
+
+        /// Freezes the program in the foreground, or lets it continue.
+        #[qinvokable]
+        fn toggle_pause(self: Pin<&mut Self>);
+
+        /// Opens an address from `ports` in the browser.
+        #[qinvokable]
+        fn open_port(self: &Self, address: &QString);
+
+        /// Shows the fetch above the prompt.
+        #[qinvokable]
+        fn show_fetch(self: &Self);
+
+        #[qinvokable]
         fn set_focused(self: Pin<&mut Self>, focused: bool);
 
         #[qinvokable]
-        #[cxx_name = "setCursorOn"]
         fn set_cursor_on(self: Pin<&mut Self>, on: bool);
 
         /// Handles a key. `kind` is 1 for a press, 2 for a repeat and 3 for a
@@ -75,7 +121,6 @@ mod ffi {
         /// Handles a mouse button, at a position in the item. `clicks` counts
         /// quick repeated clicks. Returns true if a program took the event.
         #[qinvokable]
-        #[cxx_name = "mousePress"]
         fn mouse_press(
             self: Pin<&mut Self>,
             x: f64,
@@ -83,14 +128,12 @@ mod ffi {
             button: i32,
             modifiers: i32,
             clicks: i32,
-        );
+        ) -> bool;
 
         #[qinvokable]
-        #[cxx_name = "mouseMove"]
         fn mouse_move(self: Pin<&mut Self>, x: f64, y: f64, buttons: i32, modifiers: i32);
 
         #[qinvokable]
-        #[cxx_name = "mouseRelease"]
         fn mouse_release(self: Pin<&mut Self>, x: f64, y: f64, button: i32, modifiers: i32);
 
         /// Handles the wheel, with angles in Qt's unit of 1/8 degree.
@@ -99,7 +142,6 @@ mod ffi {
 
         /// Scrolls by a number of pages. Positive numbers go back in time.
         #[qinvokable]
-        #[cxx_name = "scrollPages"]
         fn scroll_pages(self: Pin<&mut Self>, pages: i32);
 
         #[qinvokable]
@@ -137,6 +179,20 @@ pub struct TerminalViewRust {
     title: QString,
     focused: bool,
     cursor_blinks: bool,
+    /// Whether the mouse is on something that can be clicked.
+    over_link: bool,
+    /// The program in the foreground, or empty for the shell itself.
+    program: QString,
+    /// What it uses, such as `12% · 84 MB`.
+    meter: QString,
+    /// Addresses that the programs in this tab listen on.
+    ports: QStringList,
+    /// Whether one of them runs as root.
+    root: bool,
+    paused: bool,
+    /// The tree is only filled while its panel is open.
+    tree_open: bool,
+    tree: QList<QVariant>,
     session: Option<Session>,
     /// Size of a cell in logical pixels, to find the cell under the mouse.
     cell: (f64, f64),
@@ -160,9 +216,10 @@ impl ffi::TerminalView {
         item.request_frame();
     }
 
-    fn start(mut self: Pin<&mut Self>) {
-        let first = FIRST_SESSION.lock().ok().and_then(|mut slot| slot.take());
-        let session = first.map_or_else(|| Session::start(None, 10_000), Ok);
+    fn start(mut self: Pin<&mut Self>, first: bool) {
+        let config = settings::current();
+        let session = FIRST_SESSION.lock().ok().and_then(|mut slot| slot.take());
+        let session = session.map_or_else(|| start_session(first), Ok);
         let session = match session {
             Ok(session) => session,
             Err(error) => {
@@ -177,7 +234,23 @@ impl ffi::TerminalView {
             let _ = thread.queue(Self::on_output);
         });
         self.as_mut().painter().set_terminal(session.shared_terminal());
+        self.as_mut().painter().set_logo(fetch::logo(&config));
+        self.as_mut().set_padding(config.padding);
         self.as_mut().rust_mut().session = Some(session);
+    }
+
+    fn apply_settings(mut self: Pin<&mut Self>) {
+        let config = settings::current();
+        if let Some(session) = &self.session {
+            session.configure(&config);
+        }
+        self.as_mut().painter().set_logo(fetch::logo(&config));
+        self.set_padding(config.padding);
+    }
+
+    fn set_padding(self: Pin<&mut Self>, padding: f32) {
+        let painter = self.painter();
+        painter.set_view(View { padding, ..painter.view().clone() });
     }
 
     /// Runs on the GUI thread after the session rang.
@@ -202,8 +275,9 @@ impl ffi::TerminalView {
 
     fn relayout(mut self: Pin<&mut Self>, width: f64, height: f64, scale: f64) {
         // Points are 1/72 inch, and Wayland defines an inch as 96 pixels.
-        let size_px = (11.0 * 96.0 / 72.0 * scale).round() as u32;
-        let metrics = self.as_mut().painter().set_font("JetBrains Mono NL", size_px);
+        let font = &settings::current().font;
+        let size_px = (font.size * 96.0 / 72.0 * scale).round() as u32;
+        let metrics = self.as_mut().painter().set_font(&font.family, size_px);
         let cell = (f64::from(metrics.cell_width) / scale, f64::from(metrics.cell_height) / scale);
         if cell.0 <= 0.0 || width <= 0.0 || height <= 0.0 {
             return;
@@ -218,6 +292,72 @@ impl ffi::TerminalView {
             session.resize(rows, cols, (metrics.cell_width, metrics.cell_height));
         }
         self.redraw();
+    }
+
+    // --- Processes ------------------------------------------------------------
+
+    fn poll(&self) {
+        let Some(session) = &self.session else { return };
+        let thread = self.qt_thread();
+        session.measure(move |snapshot| {
+            let _ = thread.queue(move |view| view.show_processes(&snapshot));
+        });
+    }
+
+    fn show_processes(mut self: Pin<&mut Self>, snapshot: &Snapshot) {
+        let (program, meter) = match &snapshot.foreground {
+            Some((name, usage)) => (QString::from(name), QString::from(&describe(*usage))),
+            None => (QString::default(), QString::default()),
+        };
+        let mut ports = QStringList::default();
+        for Listener { host, port } in &snapshot.listeners {
+            ports.append(QString::from(&format!("{host}:{port}")));
+        }
+        self.as_mut().set_program(program);
+        self.as_mut().set_meter(meter);
+        self.as_mut().set_ports(ports);
+        self.as_mut().set_root(snapshot.root);
+        if self.tree_open {
+            let mut tree = QList::default();
+            snapshot.tree.iter().for_each(|node| tree.append(tree_line(node)));
+            self.set_tree(tree);
+        }
+    }
+
+    fn close_risk(&self) -> QString {
+        let guard = &settings::current().guard;
+        let risk = self.session.as_ref().and_then(|session| session.risk(guard));
+        risk.map(|risk| QString::from(&risk)).unwrap_or_default()
+    }
+
+    fn toggle_pause(mut self: Pin<&mut Self>) {
+        let mut rust = self.as_mut().rust_mut();
+        let Some(session) = &mut rust.session else { return };
+        let result = if session.is_paused() {
+            session.resume();
+            Ok(())
+        } else {
+            session.pause()
+        };
+        let paused = session.is_paused();
+        self.as_mut().set_paused(paused);
+        if let Err(error) = result {
+            self.notice(QString::from(&format!("Cannot pause this program: {error}")));
+        }
+    }
+
+    fn open_port(&self, address: &QString) {
+        desktop::open_url(&QString::from(&format!("http://{address}")));
+    }
+
+    fn show_fetch(&self) {
+        // On another computer, facts about this one would only confuse.
+        if self.program.to_string() == "ssh" {
+            return;
+        }
+        if let Some(session) = &self.session {
+            session.show_fetch(settings::current());
+        }
     }
 
     // --- Focus and cursor -----------------------------------------------------
@@ -327,17 +467,18 @@ impl ffi::TerminalView {
         button: i32,
         modifiers: i32,
         clicks: i32,
-    ) {
+    ) -> bool {
         let at = self.as_mut().cell_at(x, y);
         let mods = keymap::mods(modifiers);
         if self.as_mut().report_mouse(MouseKind::Press, qt_button(button), at, mods) {
-            return;
+            return true;
         }
         match button {
             LEFT => self.start_selecting(at, clicks),
             MIDDLE => self.paste(true),
             _ => {}
         }
+        false
     }
 
     fn start_selecting(mut self: Pin<&mut Self>, at: (usize, usize), clicks: i32) {
@@ -364,6 +505,8 @@ impl ffi::TerminalView {
         let held = [LEFT, MIDDLE, RIGHT].into_iter().find(|button| buttons & button != 0);
         let button = held.map_or(MouseButton::None, qt_button);
         let Some(origin) = self.pressed else {
+            let over_link = self.action_at(at).is_some();
+            self.as_mut().set_over_link(over_link);
             self.report_mouse(MouseKind::Move, button, at, keymap::mods(modifiers));
             return;
         };
@@ -395,12 +538,36 @@ impl ffi::TerminalView {
             return;
         }
         let mut rust = self.as_mut().rust_mut();
-        rust.pressed = None;
+        let clicked = rust.pressed.take().filter(|_| !rust.selecting);
         rust.selecting = false;
+        if let Some(action) = clicked.and_then(|at| self.action_at(at)) {
+            self.act(&action);
+            return;
+        }
         // Selected text can be pasted with the middle button right away.
         let text = self.session.as_ref().and_then(|session| session.terminal().selected_text());
         if let Some(text) = text {
             desktop::set_clipboard(&QString::from(&text), true);
+        }
+    }
+
+    /// What a click on a cell does, if anything.
+    fn action_at(&self, (row, col): (usize, usize)) -> Option<Arc<Action>> {
+        let terminal = self.session.as_ref()?.terminal();
+        terminal.view_cell(row, col)?.extra.as_ref()?.action.clone()
+    }
+
+    fn act(self: Pin<&mut Self>, action: &Action) {
+        match action {
+            Action::Copy(text) => {
+                desktop::set_clipboard(&QString::from(text), false);
+                self.notice(QString::from(&format!("Copied {text}")));
+            }
+            Action::OpenDirectory(path) => {
+                if !fetch::open_in_oyster(path) {
+                    self.notice(QString::from("Oyster is not installed"));
+                }
+            }
         }
     }
 
@@ -482,6 +649,41 @@ impl ffi::TerminalView {
         let bracketed = session.terminal().modes().bracketed_paste;
         self.send_input(encode_paste(&text, bracketed));
     }
+}
+
+/// Starts a shell, with the fetch if this tab should have it.
+pub(crate) fn start_session(first: bool) -> io::Result<Session> {
+    let config = settings::current();
+    let session = Session::start(None, &config)?;
+    let show = match config.fetch.show {
+        FetchShow::FirstTab => first,
+        FetchShow::EveryTab => true,
+        FetchShow::Never => false,
+    };
+    if show {
+        session.show_fetch(config);
+    }
+    Ok(session)
+}
+
+fn describe(usage: Usage) -> String {
+    let megabytes = usage.memory as f64 / 1e6;
+    if megabytes < 1000.0 {
+        format!("{:.0}% · {megabytes:.0} MB", usage.cpu)
+    } else {
+        format!("{:.0}% · {:.1} GB", usage.cpu, megabytes / 1000.0)
+    }
+}
+
+/// A line of the process tree as an object for QML.
+fn tree_line(node: &Node) -> QVariant {
+    let mut line = QMap::<QMapPair_QString_QVariant>::default();
+    let mut set = |name: &str, value: QVariant| line.insert(QString::from(name), value);
+    set("depth", QVariant::from(&(node.depth as i32)));
+    set("name", QVariant::from(&QString::from(&node.process.name)));
+    set("pid", QVariant::from(&node.process.pid));
+    set("usage", QVariant::from(&QString::from(&describe(node.usage))));
+    QVariant::from(&line)
 }
 
 fn qt_button(button: i32) -> MouseButton {
