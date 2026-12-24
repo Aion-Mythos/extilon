@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/extilon/shaders">
+    <file>grid.vert.qsb</file>
+    <file>grid.frag.qsb</file>
+  </qresource>
+</RCC>

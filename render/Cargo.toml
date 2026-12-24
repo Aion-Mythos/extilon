@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "extilon-render"
+description = "Draws a terminal through the Qt scene graph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# Lets the app's build script find the C++ header, through DEP_EXTILON_RENDER_*.
+links = "extilon-render"
+
+[dependencies]
+extilon-core.workspace = true
+cxx.workspace = true
+freetype-rs.workspace = true
+harfbuzz-sys.workspace = true
+yeslogic-fontconfig-sys.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true
+pkg-config.workspace = true
+
+[lints]
+workspace = true

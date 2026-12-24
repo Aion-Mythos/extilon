@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The border between Rust and the C++ in `cpp/grid_item.cpp`.
+
+use crate::painter::Painter;
+
+#[cxx::bridge]
+#[allow(missing_docs, reason = "cxx does not pass doc comments on to everything it generates")]
+mod ffi {
+    /// One corner of a rectangle. The layout is repeated in grid_item.cpp.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct Vertex {
+        /// Position in the item, in logical pixels.
+        x: f32,
+        y: f32,
+        /// Position in the atlas, from 0 to 1.
+        u: f32,
+        v: f32,
+        /// Colour as red, green, blue and alpha.
+        color: [u8; 4],
+        /// 1 for pictures that have colours of their own, else 0.
+        colored: f32,
+    }
+
+    /// What `Painter::paint` did.
+    struct Frame {
+        changed: bool,
+        atlas_changed: bool,
+        atlas_size: u32,
+    }
+
+    extern "Rust" {
+        type Painter;
+        fn new_painter() -> Box<Painter>;
+        fn paint(
+            self: &mut Painter,
+            width: f32,
+            height: f32,
+            scale: f32,
+            origin_x: f32,
+            origin_y: f32,
+            force: bool,
+        ) -> Frame;
+        fn vertices(self: &Painter) -> &[Vertex];
+        fn atlas_bytes(self: &Painter) -> &[u8];
+    }
+
+    unsafe extern "C++" {
+        include!("grid_item.h");
+
+        /// The Qt Quick item. The app derives its own item from it.
+        type GridItem;
+        /// The Rust half of the item.
+        fn painter(self: Pin<&mut GridItem>) -> &mut Painter;
+
+        fn load_image(path: &str, width: u32, height: u32) -> Vec<u8>;
+    }
+}
+
+pub use ffi::GridItem;
+pub(crate) use ffi::{Frame, Vertex, load_image};
+
+fn new_painter() -> Box<Painter> {
+    Box::default()
+}

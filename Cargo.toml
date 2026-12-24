@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [workspace]
 resolver = "3"
-members = ["pty", "core"]
+members = ["pty", "core", "render"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,12 @@ extilon-procwatch = { path = "procwatch" }
 extilon-config = { path = "config" }
 extilon-render = { path = "render" }
 unicode-width = "0.2"
+cxx = "1.0"
+freetype-rs = "0.38" # must use the same freetype-sys as harfbuzz-sys
+harfbuzz-sys = { version = "0.8", default-features = false, features = ["freetype"] }
+yeslogic-fontconfig-sys = "6.0"
+cxx-build = "1.0"
+pkg-config = "0.3"
 rustix = { version = "1.1", features = ["fs", "process", "pty", "termios", "event", "stdio"] }
 
 [workspace.lints.rust]
