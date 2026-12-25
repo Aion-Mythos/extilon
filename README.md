@@ -7,7 +7,8 @@ belong to a small daemon, so they keep running when the window closes.
 
 ## Install
 
-On an up-to-date Arch Linux (x86-64), download `extilon-0.1.0-1-x86_64.pkg.tar.zst`
+On an up-to-date Arch Linux (x86-64), download
+[extilon-0.1.0-1-x86_64.pkg.tar.zst](https://github.com/Aion-Mythos/extilon/releases/download/v0.1.0/extilon-0.1.0-1-x86_64.pkg.tar.zst)
 and install it from the folder it is in:
 
     sudo pacman -U extilon-0.1.0-1-x86_64.pkg.tar.zst
