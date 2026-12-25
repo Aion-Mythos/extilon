@@ -1,1 +1,4 @@
 /target
+/dist
+# Written by every build, with paths of this computer.
+/app/.qmlls.ini

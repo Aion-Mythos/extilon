@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Used by package.sh, which also puts the source archive beside this file.
+
+pkgname=extilon
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Terminal emulator for Wayland with sessions, panes and an eye on processes"
+arch=(x86_64)
+license=(GPL-3.0-or-later)
+depends=(fontconfig freetype2 glibc harfbuzz hicolor-icon-theme libgcc libstdc++ luajit
+         qt6-base qt6-declarative)
+makedepends=(cargo qt6-shadertools vulkan-headers)
+optdepends=('ttf-jetbrains-mono: the default font'
+            'vulkan-driver: draw with Vulkan instead of OpenGL')
+# makepkg's own link-time optimisation cannot be mixed with Rust's.
+options=(!lto !debug)
+source=("$pkgname-$pkgver.tar.gz")
+# package.sh has just made the archive, so there is nothing to compare it with.
+sha256sums=(SKIP)
+
+build() {
+  cd "$pkgname-$pkgver"
+  # Else the names of folders on this computer end up in the programs.
+  local cargo_home=${CARGO_HOME:-$HOME/.cargo}
+  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$srcdir=/build"
+  export CFLAGS="$CFLAGS -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$srcdir=/build"
+  export CXXFLAGS="$CXXFLAGS -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$srcdir=/build"
+  CARGO_TARGET_DIR=target cargo build --release --locked
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/extilon target/release/extilon-mux
+  install -Dm644 -t "$pkgdir/usr/share/applications" app/assets/extilon.desktop
+  install -Dm644 app/assets/logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/extilon.svg"
+  install -Dm644 -t "$pkgdir/usr/share/doc/extilon" README.md docs/known-issues.md
+}
