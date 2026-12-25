@@ -5,19 +5,28 @@ runs in its tabs: how much a program uses, which ports it listens on, whether it
 runs as root, and whether closing the tab would break something. The shells
 belong to a small daemon, so they keep running when the window closes.
 
-## Build and install
+## Install
 
-On Arch Linux:
+On an up-to-date Arch Linux (x86-64), download `extilon-0.1.0-1-x86_64.pkg.tar.zst`
+and install it from the folder it is in:
 
-    sudo pacman -S --needed rust qt6-base qt6-declarative qt6-wayland qt6-svg \
-        qt6-shadertools vulkan-headers luajit freetype2 harfbuzz fontconfig ttf-jetbrains-mono
+    sudo pacman -U extilon-0.1.0-1-x86_64.pkg.tar.zst
+
+Extilon is then in the application menu. `ttf-jetbrains-mono` has the default
+font, and without it another monospace font is used. `sudo pacman -R extilon`
+removes the app, but not `~/.config/extilon`.
+
+## Build it yourself
+
+    sudo pacman -S --needed rust qt6-base qt6-declarative qt6-shadertools \
+        vulkan-headers luajit freetype2 harfbuzz fontconfig ttf-jetbrains-mono
     cargo build --release
 
-The first build takes several minutes, most of it for the Qt bindings.
+The first build takes several minutes, most of it for the Qt bindings. Both
+programs, `extilon` and `extilon-mux`, have to stay in the same folder.
 
-    install -Dm755 -t ~/.local/bin target/release/extilon target/release/extilon-mux
-    install -Dm644 app/assets/extilon.desktop -t ~/.local/share/applications
-    install -Dm644 app/assets/logo.svg ~/.local/share/icons/hicolor/scalable/apps/extilon.svg
+`packaging/package.sh` makes the package from the last commit and puts it into
+`dist/`, together with the source code and checksums.
 
 Extilon draws with Vulkan if there is a driver for the graphics card
 (`vulkan-intel`, `vulkan-radeon` or `nvidia-utils`), else with OpenGL.

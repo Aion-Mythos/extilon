@@ -8,6 +8,13 @@
 - The glow around a pane with a program that runs as root was not seen for real,
   because the tests cannot become root.
 
+## Package
+
+- There is a package for Arch Linux only. Others have to build Extilon.
+- The compiled QML uses internal parts of Qt, which can change with a new Qt 6.x.
+  If Extilon does not start after such an update, it has to be built again.
+- The package is not signed.
+
 ## Sessions and panes
 
 - Sessions end with the daemon: at a reboot, or if `extilon-mux` crashes.
