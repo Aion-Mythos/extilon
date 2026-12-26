@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma ComponentBehavior: Bound
-
 import QtQuick
 
 // Text across the terminal, as high as it needs to be. Hidden while there is no text.
@@ -23,11 +21,14 @@ Rectangle {
 
         active: banner.visible
         anchors {
-            fill: parent
+            left: parent.left
+            right: parent.right
+            verticalCenter: parent.verticalCenter
             leftMargin: 12
             rightMargin: 12
         }
         sourceComponent: Text {
+            width: content.width
             text: banner.text
             color: banner.textColor
             verticalAlignment: Text.AlignVCenter

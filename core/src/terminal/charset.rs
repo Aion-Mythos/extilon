@@ -5,8 +5,10 @@
 //! into a slot, and control characters such as SO and SI choose the slot that
 //! text is read through. Line-drawing programs still use this today.
 
+use serde::{Deserialize, Serialize};
+
 /// A character set that can be loaded into a slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 enum Charset {
     #[default]
     Ascii,
@@ -23,7 +25,7 @@ const LINE_DRAWING: [char; 32] = [
 ];
 
 /// The four slots and the one in use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(super) struct Charsets {
     slots: [Charset; 4],
     active: usize,

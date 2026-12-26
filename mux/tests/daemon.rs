@@ -26,38 +26,36 @@ struct Daemon {
 }
 
 impl Daemon {
+    /// The server of a window that keeps its shells to itself.
+    fn private() -> (PathBuf, JoinHandle<()>) {
+        let (server, name) = Server::bind_private().expect("binds");
+        (name, thread::spawn(|| server.run().expect("runs")))
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("extilon-mux-{name}-{}", std::process::id()))
+    }
+
     fn start(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("extilon-mux-{name}-{}", std::process::id()));
+        let dir = Self::dir(name);
         let server = Server::bind(&dir.join("mux.sock")).expect("binds").expect("is the only one");
         Self { dir, thread: thread::spawn(|| server.run().expect("runs")) }
     }
 
+    fn socket(&self) -> PathBuf {
+        self.dir.join("mux.sock")
+    }
+
     fn connect(&self) -> Window {
-        let connection = Connection::open(&self.dir.join("mux.sock")).expect("connects");
-        // A test that waits in vain should fail instead of hanging.
-        let socket = connection.sender().expect("fd");
-        socket.set_read_timeout(Some(TIMEOUT)).expect("a valid time");
-        Window { connection, session: None, terminals: BTreeMap::new() }
+        Window::connect(&self.socket())
     }
 
     fn window(&self, session: Named) -> Window {
-        self.window_with(session, Start { cwd: Some("/".into()), command: None })
+        Window::open(&self.socket(), session, Start { cwd: Some("/".into()), command: None })
     }
 
     fn window_with(&self, session: Named, start: Start) -> Window {
-        let mut window = self.connect();
-        window.send(ToDaemon::Settings(Settings {
-            palette: Box::default(),
-            cursor: CursorStyle::default(),
-            scrollback: 1000,
-            guard: vec!["sleep".into()],
-        }));
-        // A plain shell, because the user's own one may do anything.
-        let env = [("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin"), ("PS1", "$ ")];
-        let env = env.map(|(name, value)| (name.into(), value.into())).to_vec();
-        window.send(ToDaemon::Attach { session, start: Layout::Pane(start), env });
-        window.wait(|window| window.session.is_some());
-        window
+        Window::open(&self.socket(), session, start)
     }
 
     /// Waits for the daemon to end by itself.
@@ -81,6 +79,30 @@ struct Window {
 }
 
 impl Window {
+    fn connect(socket: &std::path::Path) -> Self {
+        let connection = Connection::open(socket).expect("connects");
+        // A test that waits in vain should fail instead of hanging.
+        let socket = connection.sender().expect("fd");
+        socket.set_read_timeout(Some(TIMEOUT)).expect("a valid time");
+        Window { connection, session: None, terminals: BTreeMap::new() }
+    }
+
+    fn open(socket: &std::path::Path, session: Named, start: Start) -> Self {
+        let mut window = Self::connect(socket);
+        window.send(ToDaemon::Settings(Settings {
+            palette: Box::default(),
+            cursor: CursorStyle::default(),
+            scrollback: 1000,
+            guard: vec!["sleep".into()],
+        }));
+        // A plain shell, because the user's own one may do anything.
+        let env = [("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin"), ("PS1", "$ ")];
+        let env = env.map(|(name, value)| (name.into(), value.into())).to_vec();
+        window.send(ToDaemon::Attach { session, start: Layout::Pane(start), env });
+        window.wait(|window| window.session.is_some());
+        window
+    }
+
     fn send(&mut self, message: ToDaemon) {
         self.connection.send(&message).expect("the daemon listens");
     }
@@ -254,7 +276,13 @@ fn windows_show_different_sessions_or_the_same() {
 
     let mut list = daemon.connect();
     list.send(ToDaemon::List);
-    let info = |name: &str| SessionInfo { name: name.into(), tabs: 1, panes: 1, windows: 1 };
+    let info = |name: &str| SessionInfo {
+        name: name.into(),
+        tabs: 1,
+        panes: 1,
+        windows: 1,
+        running: true,
+    };
     assert_eq!(list.answer(), ToWindow::Sessions(vec![info("1"), info("2")]));
     assert_eq!(list.kill("2"), ToWindow::Sessions(vec![info("1")]));
     assert_eq!(other.answer(), ToWindow::Ended);
@@ -434,4 +462,78 @@ fn only_the_user_gets_in_and_only_with_the_right_version() {
     window.end();
     daemon.finish();
     assert!(matches!(Connection::open(&socket), Err(ConnectError::NotRunning)));
+}
+
+#[test]
+fn a_window_hands_its_shells_to_the_daemon() {
+    let (private, server) = Daemon::private();
+    let mut window = Window::open(&private, Named::New, Start::default());
+    window.wait_for_text("$");
+    window.type_text("X=$((6*7)); printf '\\033[31mred'; tput sc 2>/dev/null; echo\n");
+    window.wait_for_text("red");
+    window.send(ToDaemon::Split { pane: window.focus(), axis: Axis::Right });
+    window.wait(|window| window.panes().len() == 2);
+
+    let daemon = Daemon::start("adopt");
+    window.send(ToDaemon::Keep { to: daemon.socket().to_string_lossy().into_owned() });
+    let ToWindow::Moved { socket, session } = window.answer() else { panic!("not moved") };
+    assert_eq!(socket, daemon.socket().to_string_lossy());
+    // The window's own server has nothing left, and ends.
+    let start = Instant::now();
+    while !server.is_finished() {
+        assert!(start.elapsed() < TIMEOUT, "the window's server still runs");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let mut kept = daemon.window(Named::Name(session.clone()));
+    assert_eq!(kept.session().name, session);
+    assert_eq!(kept.panes().len(), 2, "the split came along");
+    kept.send(ToDaemon::Focus(kept.panes()[0]));
+    kept.wait(|window| window.focus() == window.panes()[0]);
+    // The same shell, with what it printed before.
+    kept.wait_for_text("red");
+    kept.type_text("echo $X-$EXTILON_SESSION\n");
+    kept.wait_for_text(&format!("42-{session}"));
+    kept.end();
+    daemon.finish();
+}
+
+#[test]
+fn a_saved_session_starts_again_in_its_directories() {
+    use extilon_proto::saved::{self, Saved};
+    let pane = |cwd: &str| Layout::Pane(Start { cwd: Some(cwd.into()), command: None });
+    let saved = |name: &str| Saved {
+        name: name.into(),
+        tabs: vec![pane("/"), Layout::split(Axis::Right, 0.5, pane("/tmp"), pane("/"))],
+        current: 1,
+    };
+    // The daemon reads the file when it starts.
+    let dir = Daemon::dir("saved");
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = saved::file_for(&dir.join("mux.sock")).expect("a path");
+    saved::store(&file, &[saved("work"), saved("old")]).expect("writes");
+    let daemon = Daemon::start("saved");
+
+    let mut window = daemon.connect();
+    window.send(ToDaemon::List);
+    let ToWindow::Sessions(sessions) = window.answer() else { panic!("no list") };
+    let names: Vec<_> = sessions.iter().map(|info| (info.name.as_str(), info.running)).collect();
+    assert_eq!(names, [("work", false), ("old", false)]);
+    assert_eq!((sessions[0].tabs, sessions[0].panes), (2, 3));
+    let ToWindow::Sessions(sessions) = window.kill("old") else { panic!("no list") };
+    assert_eq!(sessions.len(), 1, "forgotten");
+
+    let mut work = daemon.window(Named::Name("work".into()));
+    assert_eq!(work.session().tabs.len(), 2);
+    assert_eq!(work.session().current, work.session().tabs[1].id, "the same tab in front");
+    work.send(ToDaemon::Focus(work.panes()[0]));
+    work.wait(|window| window.focus() == window.panes()[0]);
+    work.wait_for_text("$");
+    work.type_text("pwd\n");
+    work.wait_for_text("/tmp");
+    work.end();
+    drop(window);
+    daemon.finish();
+    assert_eq!(saved::load(&file), Vec::new(), "nothing is left to start again");
+    std::fs::remove_dir_all(dir).ok();
 }

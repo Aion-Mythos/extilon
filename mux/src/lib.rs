@@ -11,19 +11,28 @@
 //! * `pane.rs` is one shell with its terminal.
 //! * `client.rs` is the daemon's end of one connection.
 //! * `worker.rs` reads `/proc` on a thread of its own.
+//! * `connect.rs` finds the daemon, and starts it.
+//!
+//! A window that does not keep its shells runs a [`Server`] of its own, on an
+//! abstract socket that ends with the window. When the user decides to keep
+//! the session after all, that server hands every shell over to the daemon:
+//! the master ends of the PTYs travel through the socket, and the terminals as
+//! data.
 //!
 //! Apart from that thread everything happens on one, so there are no locks and
 //! nothing can happen halfway through something else. The rule that makes this
 //! work: nothing in it may wait. All reading and writing is non-blocking.
 //!
-//! Sessions live as long as the daemon does. If they should ever outlive it,
-//! [`session::Session`] is what has to be saved: it can be serialized, and a new
-//! pane is started from a [`extilon_proto::Start`] anyway.
+//! Sessions live as long as the daemon does. Their layouts are written to a
+//! file, so that after a reboot their shells can start again in the same
+//! directories.
 
 mod client;
+mod connect;
 mod pane;
 mod server;
 mod session;
 mod worker;
 
+pub use connect::connect;
 pub use server::Server;

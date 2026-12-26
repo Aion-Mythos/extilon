@@ -1,8 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- A prompt and its mirror image make an X. -->
-  <g fill="none" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
-    <path stroke="#89b4fa" d="M44 44 L116 128 L44 212"/>
-    <path stroke="#cba6f7" d="M212 44 L140 128 L212 212"/>
+  <!-- A tab split into panes: a prompt on the left, the cursor waiting on the right. -->
+  <rect width="256" height="256" rx="60" fill="#1e1e2e"/>
+  <g fill="none" stroke="#89b4fa" stroke-width="12">
+    <rect x="44" y="52" width="168" height="152" rx="24"/>
+    <path d="M132 52 V204 M132 128 H212"/>
   </g>
+  <path d="M68 104 L88 124 L68 144" fill="none" stroke="#89b4fa" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="152" y="152" width="32" height="32" rx="6" fill="#cba6f7"/>
 </svg>

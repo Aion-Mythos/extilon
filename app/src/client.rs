@@ -11,13 +11,11 @@
 //! told. Nothing here knows about Qt.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use extilon_config::{Config, FetchShow};
@@ -25,8 +23,8 @@ use extilon_core::terminal::{Patch, Terminal};
 use extilon_layout::Layout;
 use extilon_procwatch::{Listener, Snapshot, Usage};
 use extilon_proto::{
-    ConnectError, Connection, Named, PaneId, PaneSize, Session, Settings, Start, Target, ToDaemon,
-    ToWindow, encode,
+    ConnectError, Connection, Named, PaneId, PaneSize, Session, SessionInfo, Settings, Start,
+    Target, ToDaemon, ToWindow, abstract_name, encode, saved,
 };
 use extilon_render::SharedTerminal;
 
@@ -35,8 +33,23 @@ use crate::settings;
 
 /// Size of a copy before the first update, the same as in the daemon.
 const FIRST_SIZE: (usize, usize) = (24, 80);
-/// How long the daemon may take to start.
-const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Where the shells of a window run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// In this process. They end with the window, unless the user keeps them.
+    Own,
+    /// In `extilon-mux`, which is started if it does not run yet.
+    Daemon,
+}
+
+/// Why following a session has ended.
+enum Next {
+    /// The window has nothing more to show.
+    Done,
+    /// Go on with this session at this socket.
+    Go { socket: PathBuf, session: String },
+}
 
 /// The connection of this process. A process has one window.
 pub(crate) fn client() -> &'static Client {
@@ -106,6 +119,8 @@ pub(crate) enum Event {
     Failed(String),
     /// The session has ended, and with it the reason for this window.
     Ended,
+    /// The sessions that the daemon keeps or has saved, apart from this one.
+    Saved(Vec<SessionInfo>),
     /// There is no connection (any more).
     Lost(String),
 }
@@ -137,17 +152,39 @@ pub(crate) struct Client {
     sender: Arc<Sender>,
     state: Mutex<State>,
     bell: Bell,
+    /// Whether the shells run in the daemon, and outlive the window.
+    kept: AtomicBool,
+    /// A saved session to show once the current one has been closed for it.
+    switch_to: Mutex<Option<String>>,
 }
 
 impl Client {
-    /// Attaches to a session and follows it until the connection ends. If the
-    /// daemon does not run, it is started.
-    pub(crate) fn run(&self, wanted: Named, start: Layout<Start>) {
-        let connected = extilon_proto::path().map_err(ConnectError::Io);
-        if let Err(error) =
-            connected.and_then(|path| connect(&path)).and_then(|c| self.follow(c, wanted, start))
-        {
-            self.report(Event::Lost(error.to_string()));
+    /// Attaches to a session and follows it until the window has nothing more
+    /// to show, also when the session moves to the daemon.
+    pub(crate) fn run(&self, place: Place, wanted: Named, start: Layout<Start>) {
+        let socket = match place {
+            Place::Own => extilon_mux::Server::bind_private().map(|(server, name)| {
+                thread::spawn(|| server.run());
+                name
+            }),
+            Place::Daemon => extilon_proto::path(),
+        };
+        let mut next = socket.map_err(ConnectError::Io).map(|socket| (socket, wanted, start));
+        loop {
+            let result = next.and_then(|(socket, wanted, start)| {
+                self.kept.store(abstract_name(&socket).is_none(), Ordering::Relaxed);
+                self.follow(connect(&socket)?, wanted, start)
+            });
+            next = match result {
+                Ok(Next::Done) => return,
+                Ok(Next::Go { socket, session }) => {
+                    Ok((socket, Named::Name(session), plain_shell()))
+                }
+                Err(error) => {
+                    self.report(Event::Lost(error.to_string()));
+                    return;
+                }
+            };
         }
     }
 
@@ -156,15 +193,24 @@ impl Client {
         mut connection: Connection,
         session: Named,
         start: Layout<Start>,
-    ) -> Result<(), ConnectError> {
+    ) -> Result<Next, ConnectError> {
         connection.send(&ToDaemon::Settings(daemon_settings(&settings::current())))?;
         connection.send(&ToDaemon::Attach { session, start, env: environment() })?;
         *lock(&self.sender.0) = Some(connection.sender()?);
         loop {
             match connection.receive() {
                 Ok(ToWindow::Ended) => {
+                    *lock(&self.sender.0) = None;
+                    if let Some(session) = lock(&self.switch_to).take() {
+                        let socket = extilon_proto::path().map_err(ConnectError::Io)?;
+                        return Ok(Next::Go { socket, session });
+                    }
                     self.report(Event::Ended);
-                    return Ok(());
+                    return Ok(Next::Done);
+                }
+                Ok(ToWindow::Moved { socket, session }) => {
+                    *lock(&self.sender.0) = None;
+                    return Ok(Next::Go { socket: socket.into(), session });
                 }
                 Ok(message) => self.handle(message),
                 Err(error) => {
@@ -209,9 +255,10 @@ impl Client {
             ToWindow::Copy(text) => self.report(Event::Copy(text)),
             ToWindow::Risky { target, reason } => self.report(Event::Risky { target, reason }),
             ToWindow::Failed(text) => self.report(Event::Failed(text)),
-            // Only the command line asks for the first, and the second was
-            // handled before.
-            ToWindow::Sessions(_) | ToWindow::Ended => {}
+            // Only the command line asks for the first, the next two were
+            // handled before, and the last is for the daemon.
+            ToWindow::Sessions(_) | ToWindow::Ended | ToWindow::Moved { .. } => {}
+            ToWindow::Adopted { .. } => {}
         }
     }
 
@@ -252,6 +299,59 @@ impl Client {
 
     pub(crate) fn send(&self, message: &ToDaemon) {
         self.sender.send(message);
+    }
+
+    /// Whether the shells run in the daemon, and outlive the window.
+    pub(crate) fn is_kept(&self) -> bool {
+        self.kept.load(Ordering::Relaxed)
+    }
+
+    /// Moves the session to the daemon, which is started if necessary, so
+    /// that it keeps running after the window closes.
+    pub(crate) fn keep(&self) {
+        match extilon_proto::path() {
+            Ok(path) => self.send(&ToDaemon::Keep { to: path.to_string_lossy().into_owned() }),
+            Err(error) => self.report(Event::Failed(error.to_string())),
+        }
+    }
+
+    /// Shows a session of the daemon instead of the one in this window, which
+    /// ends. If that one has more than a single shell, the session opens in
+    /// a window of its own instead.
+    pub(crate) fn open_saved(&self, name: &str) {
+        let session = self.session();
+        let single = session.as_ref().is_some_and(|session| {
+            session.tabs.len() == 1 && session.tabs[0].layout.panes().len() == 1
+        });
+        let Some(session) = session.filter(|_| single && !self.is_kept()) else {
+            if let Err(error) = open_window(name) {
+                self.report(Event::Failed(format!("cannot open a window: {error}")));
+            }
+            return;
+        };
+        *lock(&self.switch_to) = Some(name.to_owned());
+        self.send(&ToDaemon::Close { target: Target::Session(session.name), anyway: true });
+    }
+
+    /// Looks up the sessions of the daemon on a thread of its own, without
+    /// starting it. They arrive as [`Event::Saved`].
+    pub(crate) fn look_for_saved(&'static self) {
+        thread::spawn(|| {
+            let own = self.session().filter(|_| self.is_kept()).map(|session| session.name);
+            let mut sessions = saved_sessions();
+            sessions.retain(|info| Some(&info.name) != own.as_ref());
+            self.report(Event::Saved(sessions));
+        });
+    }
+
+    /// Forgets a session that was saved before the daemon ended.
+    pub(crate) fn forget(&'static self, name: String) {
+        thread::spawn(move || {
+            if let Err(error) = forget(&name) {
+                self.report(Event::Failed(format!("cannot forget \"{name}\": {error}")));
+            }
+            self.look_for_saved();
+        });
     }
 
     /// Tells the daemon about changed settings.
@@ -428,47 +528,78 @@ pub(crate) fn plain_shell() -> Layout<Start> {
     Layout::Pane(Start { cwd, command: None })
 }
 
-/// Connects to the daemon, and starts it if necessary.
+/// Connects to a socket. The daemon is started if necessary, but a window's
+/// own server only if it runs already.
 pub(crate) fn connect(socket: &Path) -> Result<Connection, ConnectError> {
-    let begin = Instant::now();
-    let mut daemon: Option<Child> = None;
-    loop {
-        match Connection::open(socket) {
-            Err(ConnectError::NotRunning) if begin.elapsed() < PATIENCE => {}
-            result => return result,
-        }
-        // It also ends without an error if an older one was still about to
-        // end. Then it is worth another try.
-        let ended = daemon.as_mut().map(|daemon| daemon.try_wait());
-        match ended {
-            Some(Ok(None)) => {}
-            Some(Ok(Some(status))) if !status.success() => {
-                let mut text = String::new();
-                let output = daemon.as_mut().and_then(|daemon| daemon.stderr.as_mut());
-                let _ = output.map(|output| output.read_to_string(&mut text));
-                return Err(ConnectError::Io(io::Error::other(text.trim().to_owned())));
-            }
-            _ => daemon = Some(start_daemon()?),
-        }
-        thread::sleep(Duration::from_millis(1));
+    if abstract_name(socket).is_some() {
+        Connection::open(socket)
+    } else {
+        extilon_mux::connect(socket)
     }
 }
 
-fn start_daemon() -> Result<Child, ConnectError> {
-    // The one that was built or installed together with this program.
-    let beside = env::current_exe().ok().map(|exe| exe.with_file_name("extilon-mux"));
-    let program = beside.filter(|path| path.is_file()).unwrap_or(PathBuf::from("extilon-mux"));
-    let child = Command::new(&program)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        // Not the terminal that Extilon was started from: the daemon would keep
-        // that open for as long as it runs.
-        .stderr(Stdio::piped())
-        .spawn();
-    child.map_err(|error| {
-        let text = format!("{} does not start: {error}", program.display());
-        ConnectError::Io(io::Error::other(text))
-    })
+/// The sessions that the daemon keeps, or else those that it has saved before
+/// it ended. Does not start it.
+pub(crate) fn saved_sessions() -> Vec<SessionInfo> {
+    let running = extilon_proto::path().map_err(ConnectError::Io).and_then(|path| {
+        let mut connection = Connection::open(&path)?;
+        connection.send(&ToDaemon::List)?;
+        loop {
+            if let ToWindow::Sessions(sessions) = connection.receive()? {
+                return Ok(sessions);
+            }
+        }
+    });
+    match running {
+        Ok(sessions) => sessions,
+        Err(_) => {
+            let file = saved::file().ok();
+            let saved = file.as_deref().map(saved::load).unwrap_or_default();
+            saved
+                .into_iter()
+                .map(|saved| SessionInfo {
+                    tabs: saved.tabs.len(),
+                    panes: saved.tabs.iter().map(|tab| tab.panes().len()).sum(),
+                    name: saved.name,
+                    windows: 0,
+                    running: false,
+                })
+                .collect()
+        }
+    }
+}
+
+/// Forgets a saved session, through the daemon if it runs.
+pub(crate) fn forget(name: &str) -> io::Result<()> {
+    let path = extilon_proto::path()?;
+    match Connection::open(&path) {
+        Ok(mut connection) => {
+            let target = Target::Session(name.to_owned());
+            connection.send(&ToDaemon::Close { target, anyway: false })?;
+            loop {
+                match connection.receive()? {
+                    ToWindow::Sessions(_) => return Ok(()),
+                    ToWindow::Failed(text) | ToWindow::Risky { reason: text, .. } => {
+                        return Err(io::Error::other(text));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Err(ConnectError::NotRunning) => {
+            let file = saved::file()?;
+            let mut sessions = saved::load(&file);
+            sessions.retain(|saved| saved.name != name);
+            saved::store(&file, &sessions)
+        }
+        Err(error) => Err(io::Error::other(error.to_string())),
+    }
+}
+
+/// Starts another window with a session of the daemon.
+fn open_window(name: &str) -> io::Result<()> {
+    let program = env::current_exe()?;
+    std::process::Command::new(program).args(["attach", name]).spawn().map(drop)
 }
 
 /// Locks a mutex. If another thread panicked while holding it, the terminal
@@ -479,6 +610,8 @@ fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn wait_for(mut ready: impl FnMut() -> bool) -> bool {

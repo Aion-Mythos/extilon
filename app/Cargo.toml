@@ -11,15 +11,13 @@ license.workspace = true
 extilon-config.workspace = true
 extilon-core.workspace = true
 extilon-layout.workspace = true
+extilon-mux.workspace = true
 extilon-procwatch.workspace = true
 extilon-proto.workspace = true
 extilon-render.workspace = true
 cxx.workspace = true
 cxx-qt.workspace = true
 cxx-qt-lib.workspace = true
-
-[dev-dependencies]
-extilon-mux.workspace = true
 
 [build-dependencies]
 cxx-qt-build.workspace = true

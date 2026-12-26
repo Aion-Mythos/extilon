@@ -9,9 +9,9 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QRectF, QString, QVariant};
 use extilon_config::load_layout;
 use extilon_layout::{Axis, Direction, Layout, Rect};
-use extilon_proto::{Named, PaneId, Session, Start, Tab, Target, ToDaemon};
+use extilon_proto::{Named, PaneId, Session, SessionInfo, Start, Tab, Target, ToDaemon};
 
-use crate::client::{Event, TabSummary, client};
+use crate::client::{Event, Place, TabSummary, client};
 use crate::view::{addresses, describe};
 use crate::{desktop, settings};
 
@@ -43,6 +43,8 @@ mod ffi {
         #[qproperty(bool, zoomed)]
         #[qproperty(i32, revision)]
         #[qproperty(QString, error)]
+        #[qproperty(bool, kept)]
+        #[qproperty(QListQVariant, saved)]
         type Mux = super::MuxRust;
 
         /// Fills in the properties and follows the session from now on.
@@ -65,6 +67,23 @@ mod ffi {
         #[qinvokable]
         fn apply_settings(self: &Self);
 
+        /// Moves the session to the daemon, so that it runs on after the
+        /// window closes.
+        #[qinvokable]
+        fn keep(self: &Self);
+
+        /// Looks up the kept and saved sessions again, for `saved`.
+        #[qinvokable]
+        fn look_for_saved(self: &Self);
+
+        /// Shows a kept or saved session.
+        #[qinvokable]
+        fn open_saved(self: &Self, name: &QString);
+
+        /// Forgets a session that was saved before the daemon ended.
+        #[qinvokable]
+        fn forget(self: &Self, name: &QString);
+
         #[qinvokable]
         fn open_tab(self: &Self);
 
@@ -80,6 +99,11 @@ mod ffi {
 
         #[qinvokable]
         fn close_pane(self: &Self, pane: i32);
+
+        /// Ends the session, unless that would interrupt a program on the
+        /// guard list. Then `risky` asks first.
+        #[qinvokable]
+        fn close_session(self: &Self);
 
         /// Closes what the last `risky` was about.
         #[qinvokable]
@@ -172,6 +196,10 @@ pub struct MuxRust {
     revision: i32,
     /// Why there is no connection, or nothing.
     error: QString,
+    /// Whether the shells run in the daemon, and outlive the window.
+    kept: bool,
+    /// The other sessions of the daemon, for the start page.
+    saved: QList<QVariant>,
     session: Option<Session>,
     risky: Option<Target>,
 }
@@ -197,7 +225,16 @@ impl ffi::Mux {
                 Event::Failed(text) => self.as_mut().notice(QString::from(&text)),
                 Event::Lost(text) => self.as_mut().set_error(QString::from(&text)),
                 Event::Ended => self.as_mut().ended(),
+                Event::Saved(sessions) => {
+                    let mut list = QList::default();
+                    sessions.iter().for_each(|info| list.append(saved_for_qml(info)));
+                    self.as_mut().set_saved(list);
+                }
             }
+        }
+        let kept = client().is_kept();
+        if kept != self.kept {
+            self.as_mut().set_kept(kept);
         }
         let session = client().session();
         if session != self.session {
@@ -234,6 +271,22 @@ impl ffi::Mux {
 
     fn apply_settings(&self) {
         client().configure(&settings::current());
+    }
+
+    fn keep(&self) {
+        client().keep();
+    }
+
+    fn look_for_saved(&self) {
+        client().look_for_saved();
+    }
+
+    fn open_saved(&self, name: &QString) {
+        client().open_saved(&name.to_string());
+    }
+
+    fn forget(&self, name: &QString) {
+        client().forget(name.to_string());
     }
 
     // --- Tabs and panes -------------------------------------------------------
@@ -279,6 +332,11 @@ impl ffi::Mux {
     fn close_pane(&self, pane: i32) {
         let target = Target::Pane(from_qml(pane));
         client().send(&ToDaemon::Close { target, anyway: false });
+    }
+
+    fn close_session(&self) {
+        let Some(name) = self.session.as_ref().map(|session| session.name.clone()) else { return };
+        client().send(&ToDaemon::Close { target: Target::Session(name), anyway: false });
     }
 
     fn close_anyway(&self) {
@@ -375,8 +433,8 @@ impl ffi::Mux {
 
 /// Attaches to a session on a thread of its own, so that the shell and Qt
 /// start at the same time.
-pub(crate) fn attach(session: Named, start: Layout<Start>) {
-    thread::spawn(|| client().run(session, start));
+pub(crate) fn attach(place: Place, session: Named, start: Layout<Start>) {
+    thread::spawn(move || client().run(place, session, start));
 }
 
 /// Where a pane goes. A zoomed one fills the area, the others keep their place
@@ -443,6 +501,19 @@ pub(crate) fn object(properties: &[(&str, QVariant)]) -> QVariant {
         map.insert(QString::from(*name), value.clone());
     }
     QVariant::from(&map)
+}
+
+fn saved_for_qml(info: &SessionInfo) -> QVariant {
+    let count = |number: usize, what: &str| {
+        format!("{number} {what}{}", if number == 1 { "" } else { "s" })
+    };
+    let size = format!("{}, {}", count(info.tabs, "tab"), count(info.panes, "pane"));
+    object(&[
+        ("name", QVariant::from(&QString::from(&info.name))),
+        ("size", QVariant::from(&QString::from(&size))),
+        ("running", QVariant::from(&info.running)),
+        ("windows", QVariant::from(&(info.windows as i32))),
+    ])
 }
 
 fn tab_for_qml(tab: &TabSummary) -> QVariant {

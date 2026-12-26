@@ -141,7 +141,7 @@ pub struct Extra {
 }
 
 /// One character cell.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
     /// The character, or a space when the cell is empty.
     pub ch: char,

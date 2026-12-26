@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Where the socket is, who may use it, and the start of a connection.
 
-use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{self, IoSlice, Read, Write};
+use std::mem::MaybeUninit;
+use std::os::fd::BorrowedFd;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::{Path, PathBuf};
 use std::{env, fmt};
 
@@ -50,6 +53,25 @@ pub fn path() -> io::Result<PathBuf> {
     let dir = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute());
     let dir = dir.ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))?;
     Ok(dir.join("extilon/mux.sock"))
+}
+
+/// Connects to a socket. A path that starts with `@` names a socket in the
+/// abstract namespace of Linux, which needs no file and is gone with its
+/// process. Windows that keep their shells to themselves listen there.
+///
+/// # Errors
+///
+/// Fails if nobody listens.
+pub fn connect(path: &Path) -> io::Result<UnixStream> {
+    match abstract_name(path) {
+        Some(name) => UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?),
+        None => UnixStream::connect(path),
+    }
+}
+
+/// The name of an abstract socket, without its `@`.
+pub fn abstract_name(path: &Path) -> Option<&[u8]> {
+    path.as_os_str().as_encoded_bytes().strip_prefix(b"@")
 }
 
 /// Whether the program at the other end belongs to the same user.
@@ -120,7 +142,7 @@ impl Connection {
     ///
     /// Fails if there is none, or if it is not one to talk to.
     pub fn open(path: &Path) -> Result<Self, ConnectError> {
-        let mut stream = UnixStream::connect(path)?;
+        let mut stream = connect(path)?;
         if !is_same_user(&stream) {
             return Err(ConnectError::Stranger);
         }
@@ -147,6 +169,35 @@ impl Connection {
     /// Fails if the daemon is gone.
     pub fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
         self.stream.write_all(&encode(message))
+    }
+
+    /// Sends a message together with file descriptors, which the other side
+    /// gets as its own.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the daemon is gone, or there are too many to send at once.
+    pub fn send_with_fds(
+        &mut self,
+        message: &impl Serialize,
+        fds: &[BorrowedFd<'_>],
+    ) -> io::Result<()> {
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+        let bytes = encode(message);
+        let mut space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        if !control.push(SendAncillaryMessage::ScmRights(fds)) {
+            return Err(io::Error::other("too many file descriptors for one message"));
+        }
+        // The descriptors arrive with the first byte. The rest is plain data.
+        let sent = loop {
+            match sendmsg(&self.stream, &[IoSlice::new(&bytes)], &mut control, SendFlags::empty()) {
+                Ok(sent) => break sent,
+                Err(rustix::io::Errno::INTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+        };
+        self.stream.write_all(&bytes[sent..])
     }
 
     /// Waits for the next message.

@@ -82,7 +82,7 @@ pub struct PictureTile {
 }
 
 /// The pictures of one terminal.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Images {
     /// By key, so the oldest come first.
     pictures: BTreeMap<u64, Arc<Picture>>,

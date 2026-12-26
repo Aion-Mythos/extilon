@@ -116,6 +116,41 @@ pub enum ToDaemon {
     Measure(Vec<PaneId>),
     /// Freezes the program in a pane, or lets it continue.
     SetPaused { pane: PaneId, paused: bool },
+    /// Moves the attached session, with every shell in it, to the daemon at
+    /// the socket `to`, so that it keeps running after the window closes.
+    Keep { to: String },
+    /// Takes over a session from another process. The master ends of the
+    /// PTYs come along with this message, one per pane and in this order.
+    Adopt { session: Session, env: Vec<(String, String)>, panes: Vec<Adopted> },
+}
+
+/// A pane on its way to another process. Its PTY travels beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Adopted {
+    /// Its ID in the process that it leaves.
+    pub id: PaneId,
+    /// The whole terminal, encoded.
+    pub terminal: Vec<u8>,
+    /// The process ID of its shell.
+    pub shell_pid: u32,
+    /// Its size.
+    pub size: PaneSize,
+    /// Input that the program did not read yet.
+    pub unsent: Vec<u8>,
+    /// The process groups that a pause has stopped, in that order.
+    pub paused: Vec<u32>,
+    /// The shell that follows the command of a layout, if it is still
+    /// running that command.
+    pub next: Option<NextShell>,
+}
+
+/// Where the shell starts that follows the command of a layout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextShell {
+    /// Its environment.
+    pub env: Vec<(String, String)>,
+    /// Its working directory.
+    pub cwd: Option<String>,
 }
 
 /// A tab as a window has to show it.
@@ -155,6 +190,9 @@ pub struct SessionInfo {
     pub panes: usize,
     /// Number of windows that show it.
     pub windows: usize,
+    /// False if it was only saved, after the daemon ended. Its shells start
+    /// again when it is attached.
+    pub running: bool,
 }
 
 /// What the daemon tells a window, or the command line.
@@ -179,6 +217,11 @@ pub enum ToWindow {
     Failed(String),
     /// The attached session has ended.
     Ended,
+    /// The answer to `Adopt`: the name that the session has now.
+    Adopted { name: String },
+    /// The attached session now runs in the daemon at `socket`, under the
+    /// name `session`. This connection ends.
+    Moved { socket: String, session: String },
 }
 
 #[cfg(test)]
@@ -231,6 +274,20 @@ mod tests {
             ToDaemon::Insert { pane, rows: Patch::from_rows(&rows()) },
             ToDaemon::Measure(vec![pane, PaneId(300)]),
             ToDaemon::SetPaused { pane, paused: true },
+            ToDaemon::Keep { to: "/run/user/1000/extilon/mux.sock".into() },
+            ToDaemon::Adopt {
+                session: session(),
+                env: env.clone(),
+                panes: vec![Adopted {
+                    id: pane,
+                    terminal: vec![1, 2, 3],
+                    shell_pid: 4242,
+                    size: PaneSize { rows: 50, cols: 200, cell: (9, 21) },
+                    unsent: b"ls\r".to_vec(),
+                    paused: vec![4243],
+                    next: Some(NextShell { env: env.clone(), cwd: Some("/home".into()) }),
+                }],
+            },
         ];
         for session in [Named::Any, Named::New, Named::Name("work".into())] {
             messages.push(ToDaemon::Attach { session, start: plan(), env: env.clone() });
@@ -247,17 +304,11 @@ mod tests {
     #[test]
     fn everything_for_a_window_survives_the_trip() {
         let pane = PaneId(7);
-        let layout = Layout::split(Axis::Right, 0.4, Layout::Pane(pane), Layout::Pane(PaneId(8)));
-        let session = Session {
-            name: "work".into(),
-            tabs: vec![Tab { id: TabId(1), layout, focus: pane, zoomed: true }],
-            current: TabId(1),
-            paused: vec![PaneId(8)],
-        };
-        let info = SessionInfo { name: "work".into(), tabs: 1, panes: 2, windows: 0 };
+        let info =
+            SessionInfo { name: "work".into(), tabs: 1, panes: 2, windows: 0, running: true };
         let update = Mirror::default().update(&terminal()).expect("the first update");
         round_trip(vec![
-            ToWindow::Session(session),
+            ToWindow::Session(session()),
             ToWindow::Opened { pane, new_session: true },
             ToWindow::Update { pane, update },
             ToWindow::Copy("text\nwith ümläuts".into()),
@@ -266,7 +317,20 @@ mod tests {
             ToWindow::Sessions(vec![info]),
             ToWindow::Failed("no such session".into()),
             ToWindow::Ended,
+            ToWindow::Adopted { name: "2".into() },
+            ToWindow::Moved { socket: "@extilon-1".into(), session: "2".into() },
         ]);
+    }
+
+    fn session() -> Session {
+        let pane = PaneId(7);
+        let layout = Layout::split(Axis::Right, 0.4, Layout::Pane(pane), Layout::Pane(PaneId(8)));
+        Session {
+            name: "work".into(),
+            tabs: vec![Tab { id: TabId(1), layout, focus: pane, zoomed: true }],
+            current: TabId(1),
+            paused: vec![PaneId(8)],
+        }
     }
 
     /// Text in every colour and style that has a special representation.

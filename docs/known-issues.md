@@ -17,7 +17,14 @@
 
 ## Sessions and panes
 
-- Sessions end with the daemon: at a reboot, or if `extilon-mux` crashes.
+- Kept sessions end with the daemon: at a reboot, or if `extilon-mux` crashes.
+  Their tabs, panes and folders start again from the start page, but not the
+  programs that ran in them. The list is written every 30 seconds, so a
+  folder changed just before can be missing.
+- A kept session cannot be taken back into a window. Its shells end when its
+  tabs are closed, or with `extilon kill`.
+- Shells that were kept stay children of the window that started them until
+  it closes. `ps` shows them below it.
 - Started by a systemd service, the daemon ends together with that service.
 - After an update, a new window refuses the old daemon if the protocol has
   changed. Its sessions have to end first.
@@ -49,11 +56,11 @@ The other menus were not run. Menu 4 needs lines of double size, see below.
 
 ## Start
 
-- The first prompt appears after 145 to 165 ms, including the start of the daemon,
-  so the planned 150 ms are only reached while the computer is otherwise quiet.
-  Measured with a plain zsh on an i7-1185G7 in power-saving mode. An empty Qt
-  Quick window needs 93 ms there. The rest is mostly QML and the first picture of
-  the grid.
+- The first prompt appeared after 145 to 165 ms in 0.1.0, which still started the
+  daemon. Measured with a plain zsh on an i7-1185G7 in power-saving mode. An
+  empty Qt Quick window needs 93 ms there. The rest is mostly QML and the first
+  picture of the grid. 0.2.0 starts no daemon, but was not measured again on
+  that machine.
 - With OpenGL (`QSG_RHI_BACKEND=opengl`, or no Vulkan driver) it takes about
   220 ms.
 - The text of the tab bar appears just after the first frame. Qt has to list

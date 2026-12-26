@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 
 use extilon_core::terminal::{Event, Patch, Terminal};
 use extilon_procwatch::{Watcher, risk, stop_order};
-use extilon_proto::{PaneSize, Settings, Start};
+use extilon_proto::{Adopted, NextShell, PaneId, PaneSize, Settings, Start};
 use extilon_pty::{Pty, PtySize, default_shell, signal_group};
 use rustix::io::Errno;
 use rustix::process::Signal;
@@ -68,6 +69,49 @@ impl Pane {
             paused: Vec::new(),
             next: start.command.is_some().then_some(home),
         })
+    }
+
+    /// Takes over a pane from another process, with the master end of its PTY.
+    pub(crate) fn adopt(pane: Adopted, master: OwnedFd, settings: &Settings) -> io::Result<Self> {
+        let mut terminal: Terminal =
+            postcard::from_bytes(&pane.terminal).map_err(io::Error::other)?;
+        terminal.set_default_cursor_style(settings.cursor);
+        terminal.set_scrollback(settings.scrollback);
+        rustix::io::ioctl_fionbio(&master, true)?;
+        let pty = Pty::adopt(master, pane.shell_pid);
+        let next = pane.next.map(|next| Home { env: next.env, cwd: next.cwd.map(PathBuf::from) });
+        Ok(Self {
+            watcher: watcher(&pty),
+            pty,
+            terminal,
+            size: pane.size,
+            wanted: BTreeMap::new(),
+            unsent: pane.unsent,
+            paused: pane.paused,
+            next,
+        })
+    }
+
+    /// Lets go of the pane, so that another process can [`Self::adopt`] it.
+    /// Gives the handle to reap its shell if this process started it.
+    pub(crate) fn release(self, id: PaneId) -> (Adopted, OwnedFd, Option<Child>) {
+        let shell_pid = self.pty.shell_pid();
+        let (master, child) = self.pty.release();
+        let next = self.next.map(|home| NextShell {
+            env: home.env,
+            cwd: home.cwd.and_then(|cwd| cwd.into_os_string().into_string().ok()),
+        });
+        let pane = Adopted {
+            id,
+            // Only types without a known length can fail, and there are none.
+            terminal: postcard::to_stdvec(&self.terminal).unwrap_or_default(),
+            shell_pid,
+            size: self.size,
+            unsent: self.unsent,
+            paused: self.paused,
+            next,
+        };
+        (pane, master, child)
     }
 
     /// Applies changed settings.

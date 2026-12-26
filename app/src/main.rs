@@ -4,8 +4,9 @@
 //! `main` first looks at the command (`cli.rs`), and most of them are done
 //! after that. The rest is for a window.
 //!
-//! The shells belong to the daemon `extilon-mux`. `main` connects to it
-//! (`client.rs`) and starts Qt. Everything after that is driven by the window
+//! The shells of a window run in this process, in a server of its own, until
+//! the user keeps the session: then they move to the daemon `extilon-mux`.
+//! `main` connects to one of them (`client.rs`) and starts Qt. Everything after that is driven by the window
 //! in `qml/Main.qml`, which asks `Mux` (`mux.rs`) for the tabs and panes, and
 //! shows each pane in a `TerminalView` (`view.rs`).
 
@@ -19,12 +20,10 @@ mod settings;
 mod view;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
-use extilon_layout::Layout;
-use extilon_proto::{Named, Start};
 
 fn main() {
     match cli::run() {
-        Ok(Some((session, start))) => open_window(session, start),
+        Ok(Some(window)) => open_window(window),
         Ok(None) => {}
         Err(error) => {
             eprintln!("extilon: {error}");
@@ -33,7 +32,7 @@ fn main() {
     }
 }
 
-fn open_window(session: Named, start: Layout<Start>) {
+fn open_window((place, session, start): cli::Window) {
     extilon_render::warm_up_fonts();
     std::thread::spawn(desktop::warm_up_graphics);
     if let Err(error) = extilon_config::install_defaults(&extilon_config::directory()) {
@@ -42,7 +41,7 @@ fn open_window(session: Named, start: Layout<Start>) {
     settings::load();
 
     // The shell needs about as long to start as Qt does, so both start at once.
-    mux::attach(session, start);
+    mux::attach(place, session, start);
 
     let mut app = desktop::new_application();
     if let Some(mut app) = app.as_mut() {

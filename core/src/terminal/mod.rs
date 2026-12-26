@@ -83,7 +83,7 @@ pub struct CursorStyle {
 }
 
 /// Where new text goes and what it looks like.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Cursor {
     at: Position,
     /// The last column was just filled. The next character wraps first. The
@@ -95,7 +95,7 @@ struct Cursor {
 }
 
 /// What `ESC 7` saves.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Saved {
     cursor: Cursor,
     origin: bool,
@@ -103,7 +103,7 @@ struct Saved {
 
 /// One of the two screens. Full-screen programs use the alternate one, so
 /// that the shell's output is still there when they exit.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Screen {
     grid: Grid,
     cursor: Cursor,
@@ -148,8 +148,9 @@ impl Screen {
 /// term.feed(b"\x1b[31mhello");
 /// assert_eq!(term.grid().row(0).cell(0).ch, 'h');
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Terminal {
+    #[serde(skip)]
     parser: Parser,
     primary: Screen,
     alternate: Screen,
@@ -170,11 +171,15 @@ pub struct Terminal {
     /// Row where the shell last said a prompt starts.
     prompt: Option<LineId>,
     /// Top row of the view while scrolled up, or `None` to follow the output.
+    #[serde(skip)]
     view_top: Option<LineId>,
+    #[serde(skip)]
     selection: Option<Selection>,
     /// Size of one cell in pixels, for programs that ask.
     cell_size: (u16, u16),
+    #[serde(skip)]
     replies: Vec<u8>,
+    #[serde(skip)]
     events: Vec<Event>,
     /// Kitty keyboard flags, if this is a copy of another terminal. It only
     /// needs those in use, not the whole stack.
@@ -182,6 +187,7 @@ pub struct Terminal {
     /// Pictures from programs.
     images: Images,
     /// A Kitty picture that arrives in pieces.
+    #[serde(skip)]
     graphics_pending: Option<graphics::Pending>,
     /// Kitty's `I=` numbers and the ids they were given.
     image_numbers: BTreeMap<u32, u32>,

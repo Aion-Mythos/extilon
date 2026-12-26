@@ -33,7 +33,7 @@ pub type LineId = u64;
 ///
 /// Rows on the screen are always full width. Scrollback rows lose their empty
 /// tail, which saves most of the memory, so read cells with [`Row::cell`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Row {
     /// The cells, from left to right.
     pub cells: Vec<Cell>,
@@ -69,7 +69,7 @@ pub struct Position {
 }
 
 /// The screen and its scrollback.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Grid {
     lines: VecDeque<Row>,
     rows: usize,

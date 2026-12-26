@@ -8,6 +8,8 @@ Item {
 
     property alias text: symbol.text
     required property string label
+    // Shown in the accent colour, for a state that is on.
+    property bool active: false
 
     signal clicked
 
@@ -19,7 +21,7 @@ Item {
         id: symbol
 
         anchors.centerIn: parent
-        color: mouse.containsMouse ? Settings.foreground : Settings.muted
+        color: button.active ? Settings.accent : mouse.containsMouse ? Settings.foreground : Settings.muted
         font.pixelSize: 17
     }
 
@@ -29,5 +31,10 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         onClicked: button.clicked()
+    }
+
+    ToolTip {
+        shown: mouse.containsMouse
+        text: button.label
     }
 }

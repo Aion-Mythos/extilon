@@ -19,6 +19,14 @@ Window {
     property point popupAt
     // The first frame is on the screen.
     property bool started: false
+    // Whether the list of saved sessions has come once. The start page only
+    // opens by itself for the first one.
+    property bool lookedForSaved: false
+    // The session has ended, or the shells could not be reached: nothing
+    // is left to ask about before the window closes.
+    property bool ending: false
+    // The window asked whether the session can end.
+    property bool closingSession: false
 
     // `count` makes QML look again when there is another pane.
     function viewOf(pane, count) {
@@ -68,16 +76,27 @@ Window {
         return entries;
     }
 
-    function warn(text, action) {
+    function warn(text, action, keep) {
         popup.sourceComponent = warningPopup;
         popup.item.text = text;
         popup.item.action = action;
+        popup.item.keep = keep ?? null;
     }
 
     function openPopup(component, view, at) {
         popupView = view;
         popupAt = at;
         popup.sourceComponent = component;
+    }
+
+    function showSaved() {
+        Mux.lookForSaved();
+        startPage.active = true;
+    }
+
+    function hideSaved() {
+        startPage.active = false;
+        currentView?.forceActiveFocus();
     }
 
     function closePopup() {
@@ -100,14 +119,25 @@ Window {
     color: Settings.background
     title: currentView?.title ?? "Extilon"
     onFrameSwapped: started = true
+    // Shells that are not kept end with the window. A program on the guard
+    // list is asked about first, the same way as when closing its tab.
+    onClosing: close => {
+        if (ending || Mux.kept || Mux.error !== "")
+            return;
+        close.accepted = false;
+        closingSession = true;
+        Mux.closeSession();
+        giveUp.restart();
+    }
     onCurrentViewChanged: {
         // An open popup keeps the keyboard, and gives it back when it closes.
-        if (popup.status === Loader.Null)
+        if (popup.status === Loader.Null && !startPage.active)
             currentView?.forceActiveFocus();
     }
     Component.onCompleted: {
         Settings.start();
         Mux.start();
+        Mux.lookForSaved();
     }
 
     Connections {
@@ -120,13 +150,33 @@ Window {
             window.measure();
         }
         function onEnded() {
+            window.ending = true;
             window.close();
         }
         function onRisky(reason) {
-            window.warn(reason, () => Mux.closeAnyway());
+            giveUp.stop();
+            // Only the whole session can be kept instead.
+            const keep = Mux.kept ? null : () => {
+                Mux.keep();
+                window.ending = true;
+                keepThenClose.restart();
+            };
+            window.warn(reason, () => Mux.closeAnyway(), window.closingSession ? keep : null);
+            window.closingSession = false;
         }
         function onNotice(text) {
             messages.show(text);
+        }
+        function onSavedChanged() {
+            if (!window.lookedForSaved && Mux.saved.length > 0)
+                startPage.active = true;
+            window.lookedForSaved = true;
+        }
+        function onKeptChanged() {
+            if (startPage.active)
+                Mux.lookForSaved();
+            if (Mux.kept && window.started)
+                messages.show("This session now keeps running after the window closes. New windows list it.");
         }
     }
 
@@ -135,6 +185,32 @@ Window {
 
         function onRevisionChanged() {
             Mux.applySettings();
+        }
+    }
+
+    // In case the shells of the window do not answer.
+    Timer {
+        id: giveUp
+
+        interval: 2000
+        onTriggered: {
+            window.ending = true;
+            window.close();
+        }
+    }
+
+    // The session has to reach the daemon before the window takes its own
+    // server down.
+    Timer {
+        id: keepThenClose
+
+        interval: 100
+        repeat: true
+        onTriggered: {
+            if (Mux.kept) {
+                stop();
+                window.close();
+            }
         }
     }
 
@@ -153,6 +229,8 @@ Window {
     Rectangle {
         id: bar
 
+        // Above the panes, for the names of its buttons.
+        z: 1
         width: parent.width
         height: 34
         color: Settings.surface
@@ -163,6 +241,7 @@ Window {
             anchors.fill: parent
             active: window.started
             sourceComponent: TabBar {
+                onSavedRequested: startPage.active ? window.hideSaved() : window.showSaved()
                 onMenuRequested: (index, at) => {
                     const view = window.viewOf(Mux.tabs[index].focus, views.count);
                     window.popupTab = index;
@@ -208,6 +287,18 @@ Window {
         Dividers {
             anchors.fill: parent
             pixel: area.pixel
+        }
+
+        Loader {
+            id: startPage
+
+            anchors.fill: parent
+            active: false
+            focus: active
+            onLoaded: item.forceActiveFocus()
+            sourceComponent: StartPage {
+                onClosed: window.hideSaved()
+            }
         }
 
         Banner {
@@ -291,7 +382,7 @@ Window {
         property bool usable: true
 
         sequence: Settings.shortcut(name, Settings.revision)
-        enabled: usable && sequence !== "" && popup.status === Loader.Null
+        enabled: usable && sequence !== "" && popup.status === Loader.Null && !startPage.active
     }
 
     Action {

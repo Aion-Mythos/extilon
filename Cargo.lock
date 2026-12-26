@@ -368,6 +368,7 @@ dependencies = [
  "extilon-procwatch",
  "extilon-proto",
  "extilon-pty",
+ "postcard",
  "rustix",
 ]
 

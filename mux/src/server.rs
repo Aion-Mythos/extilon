@@ -2,19 +2,23 @@
 //! The loop that everything runs in, and what the windows can ask for.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::fs::{self, DirBuilder, File, Permissions, TryLockError};
 use std::io;
 use std::os::fd::AsFd;
+use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use extilon_core::terminal::Event;
 use extilon_layout::{Axis, Layout};
+use extilon_proto::saved::{self, Saved};
 use extilon_proto::{
-    Named, PaneId, PaneSize, SessionInfo, Settings, Start, Tab, TabId, Target, ToDaemon, ToWindow,
-    is_same_user,
+    Adopted, Named, PaneId, PaneSize, Session as State, SessionInfo, Settings, Start, Tab, TabId,
+    Target, ToDaemon, ToWindow, abstract_name, is_same_user,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -26,6 +30,10 @@ use crate::worker::{Job, Worker};
 const BUFFER: usize = 64 * 1024;
 /// How long to wait for the window that has started the daemon.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How often the saved sessions are written at most, and at least while there
+/// are any, because shells change their directories without telling.
+const SAVE_SOON: Duration = Duration::from_secs(2);
+const SAVE_ANYWAY: Duration = Duration::from_secs(30);
 
 /// What an event is about.
 #[derive(Clone, Copy)]
@@ -40,8 +48,16 @@ enum Source {
 pub struct Server {
     listener: UnixListener,
     socket: PathBuf,
-    /// Held locked for as long as the daemon runs.
-    _lock: File,
+    /// Held locked for as long as the daemon runs. A window that keeps its
+    /// shells to itself listens on an abstract socket and needs none.
+    _lock: Option<File>,
+    /// Sessions that were saved and are not running now, and the file they are
+    /// saved in. A window's own server saves nothing.
+    remembered: Option<Vec<Saved>>,
+    saved_file: Option<PathBuf>,
+    /// When the saved sessions were last written, and whether they changed.
+    saved_at: Instant,
+    unsaved: bool,
     worker: Worker,
     clients: BTreeMap<ClientId, Client>,
     sessions: Vec<Session>,
@@ -64,6 +80,10 @@ impl Server {
     ///
     /// Fails if the directory of the socket cannot be used.
     pub fn bind(socket: &Path) -> io::Result<Option<Self>> {
+        if let Some(name) = abstract_name(socket) {
+            let listener = UnixListener::bind_addr(&SocketAddr::from_abstract_name(name)?)?;
+            return Self::listen(listener, socket, None, None).map(Some);
+        }
         let dir = socket.parent().ok_or(io::ErrorKind::InvalidInput)?;
         DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
         // Fails if the directory belongs to somebody else, which is good.
@@ -83,11 +103,43 @@ impl Server {
         }
         let listener = UnixListener::bind(socket)?;
         fs::set_permissions(socket, Permissions::from_mode(0o600))?;
+        let file = saved::file_for(socket).ok();
+        let remembered = file.as_deref().map(saved::load);
+        let mut server = Self::listen(listener, socket, Some(lock), remembered)?;
+        server.saved_file = file;
+        Ok(Some(server))
+    }
+
+    /// Listens on an abstract socket named after this process, for the shells
+    /// of one window that are not kept. Gives the name to connect to.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the name is taken, which only another server of this process
+    /// can do.
+    pub fn bind_private() -> io::Result<(Self, PathBuf)> {
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = PathBuf::from(format!("@extilon/window-{}-{count}", std::process::id()));
+        let server = Self::bind(&name)?.ok_or(io::ErrorKind::AddrInUse)?;
+        Ok((server, name))
+    }
+
+    fn listen(
+        listener: UnixListener,
+        socket: &Path,
+        lock: Option<File>,
+        remembered: Option<Vec<Saved>>,
+    ) -> io::Result<Self> {
         listener.set_nonblocking(true)?;
-        Ok(Some(Self {
+        Ok(Self {
             listener,
             socket: socket.to_owned(),
             _lock: lock,
+            remembered,
+            saved_file: None,
+            saved_at: Instant::now(),
+            unsaved: false,
             worker: Worker::start()?,
             clients: BTreeMap::new(),
             sessions: Vec::new(),
@@ -98,7 +150,7 @@ impl Server {
             departures: 0,
             started: Instant::now(),
             buffer: vec![0; BUFFER],
-        }))
+        })
     }
 
     /// Runs until the last session has ended.
@@ -114,10 +166,15 @@ impl Server {
             had_client |= !self.clients.is_empty();
             let waited = had_client || self.started.elapsed() > PATIENCE;
             if waited && self.sessions.is_empty() && self.clients.is_empty() {
+                self.save();
+                if self._lock.is_none() {
+                    return Ok(());
+                }
                 // While the lock is held, no other daemon can have a socket
                 // here that this would take away.
                 return fs::remove_file(&self.socket);
             }
+            let timeout = self.save_now_or_later(timeout);
             for (source, flags) in self.wait(timeout)? {
                 self.handle_event(source, flags);
             }
@@ -241,6 +298,7 @@ impl Server {
 
     /// Brings all windows up to date. Returns when to do so again at the latest.
     fn send_updates(&mut self) -> Option<Duration> {
+        self.unsaved |= !self.changed.is_empty();
         for name in std::mem::take(&mut self.changed) {
             let Some(session) = self.sessions.iter_mut().find(|s| s.state.name == name) else {
                 continue;
@@ -318,6 +376,7 @@ impl Server {
             return;
         }
         self.sessions.retain(|session| session.state.name != name);
+        self.unsaved = true;
         for client in self.viewers(&name) {
             client.send(&ToWindow::Ended);
             client.session = None;
@@ -368,6 +427,22 @@ impl Server {
             ToDaemon::Close { target, anyway } => self.close(client, target, anyway),
             ToDaemon::Measure(panes) => self.measure(client, &panes),
             ToDaemon::SetPaused { pane, paused } => self.set_paused(client, pane, paused),
+            ToDaemon::Keep { to } => {
+                if let Err(error) = self.hand_over(client, Path::new(&to)) {
+                    let text = format!("cannot keep this session: {error}");
+                    self.send(client, &ToWindow::Failed(text));
+                }
+            }
+            ToDaemon::Adopt { session, env, panes } => {
+                let result = self.adopt(client, session, env, panes);
+                let answer = match result {
+                    Ok(name) => ToWindow::Adopted { name },
+                    Err(error) => {
+                        ToWindow::Failed(format!("cannot take over the session: {error}"))
+                    }
+                };
+                self.send(client, &answer);
+            }
             ToDaemon::Input { pane, bytes } => {
                 if let Some(pane) = self.panes.get_mut(&pane) {
                     pane.write(&bytes);
@@ -466,7 +541,11 @@ impl Server {
         };
         let mut opened = None;
         if !self.sessions.iter().any(|session| session.state.name == name) {
-            match self.create(&name, start, env) {
+            let restored = match self.forget(&name) {
+                Some(saved) => self.restore(saved, env),
+                None => self.create(&name, start, env),
+            };
+            match restored {
                 Ok(pane) => opened = Some(ToWindow::Opened { pane, new_session: true }),
                 Err(error) => {
                     self.send(client, &ToWindow::Failed(format!("cannot start a shell: {error}")));
@@ -489,15 +568,23 @@ impl Server {
         &mut self,
         name: &str,
         start: Layout<Start>,
-        mut env: Vec<(String, String)>,
+        env: Vec<(String, String)>,
     ) -> io::Result<PaneId> {
-        // Tells `extilon layout`, when typed into a pane, where to open the tab.
-        env.retain(|(variable, _)| variable != "EXTILON_SESSION");
-        env.push(("EXTILON_SESSION".into(), name.into()));
+        let env = self.session_env(name, env);
         let tab = self.start_tab(start, None, &env, FIRST_SIZE)?;
         let pane = tab.focus;
         self.sessions.push(Session::new(name.to_owned(), env, tab));
         Ok(pane)
+    }
+
+    /// Tells `extilon layout`, when typed into a pane, where to open the tab.
+    fn session_env(&self, name: &str, mut env: Vec<(String, String)>) -> Vec<(String, String)> {
+        env.retain(|(variable, _)| variable != "EXTILON_SESSION" && variable != "EXTILON_SOCKET");
+        env.push(("EXTILON_SESSION".into(), name.into()));
+        if let Some(socket) = self.socket.to_str() {
+            env.push(("EXTILON_SOCKET".into(), socket.into()));
+        }
+        env
     }
 
     fn list(&mut self, client: ClientId) {
@@ -506,9 +593,18 @@ impl Server {
             tabs: session.state.tabs.len(),
             panes: session.panes().len(),
             windows: self.windows(&session.state.name),
+            running: true,
         };
-        let sessions = ToWindow::Sessions(self.sessions.iter().map(info).collect());
-        self.send(client, &sessions);
+        let mut sessions: Vec<_> = self.sessions.iter().map(info).collect();
+        let saved = self.remembered.iter().flatten().map(|saved| SessionInfo {
+            name: saved.name.clone(),
+            tabs: saved.tabs.len(),
+            panes: saved.tabs.iter().map(|tab| tab.panes().len()).sum(),
+            windows: 0,
+            running: false,
+        });
+        sessions.extend(saved);
+        self.send(client, &ToWindow::Sessions(sessions));
     }
 
     fn new_tab(&mut self, client: ClientId, session: Option<String>, layout: Layout<Start>) {
@@ -573,6 +669,14 @@ impl Server {
     }
 
     fn close(&mut self, client: ClientId, target: Target, anyway: bool) {
+        if let Target::Session(name) = &target
+            && !self.sessions.iter().any(|s| s.state.name == *name)
+            && self.forget(name).is_some()
+        {
+            self.unsaved = true;
+            self.list(client);
+            return;
+        }
         let session = |name: &str| self.sessions.iter().find(|s| s.state.name == name);
         let panes = match &target {
             Target::Pane(pane) => vec![*pane],
@@ -632,5 +736,195 @@ impl Server {
         if let Some(name) = self.session_of(id).map(|session| session.state.name.clone()) {
             self.changed.insert(name);
         }
+    }
+
+    // --- Keeping sessions ---------------------------------------------------
+
+    /// Moves the session of a window to the daemon at `to`, which is started
+    /// if it does not run. The shells keep running and notice nothing.
+    fn hand_over(&mut self, client: ClientId, to: &Path) -> io::Result<()> {
+        let name = self.clients.get(&client).and_then(|client| client.session.clone());
+        let name = name.ok_or_else(|| io::Error::other("this window shows no session"))?;
+        if to == self.socket {
+            return Err(io::Error::other("it is kept already"));
+        }
+        let settings = self.settings.clone().ok_or_else(|| io::Error::other("no settings"))?;
+        let mut daemon = crate::connect(to).map_err(io::Error::other)?;
+        let index = self.sessions.iter().position(|s| s.state.name == name);
+        let session = self.sessions.remove(index.ok_or(io::ErrorKind::NotFound)?);
+
+        let mut panes = Vec::new();
+        let mut masters = Vec::new();
+        let mut children = Vec::new();
+        for id in session.panes() {
+            let Some(pane) = self.panes.remove(&id) else { continue };
+            let (pane, master, child) = pane.release(id);
+            panes.push(pane);
+            masters.push(master);
+            children.extend(child);
+        }
+        // From here on the shells belong to the daemon. This process stays
+        // their parent, so it has to wait for them, but must not hang up.
+        reap(children);
+        let fds: Vec<_> = masters.iter().map(AsFd::as_fd).collect();
+        let message = ToDaemon::Adopt { session: session.state, env: session.env, panes };
+        daemon.send(&ToDaemon::Settings(settings))?;
+        daemon.send_with_fds(&message, &fds)?;
+        drop(masters);
+        let answer = loop {
+            match daemon.receive()? {
+                ToWindow::Adopted { name } => break Ok(name),
+                ToWindow::Failed(text) => break Err(io::Error::other(text)),
+                _ => {}
+            }
+        };
+        let moved = answer
+            .map(|session| ToWindow::Moved { socket: to.to_string_lossy().into_owned(), session });
+        let message = match moved {
+            Ok(message) => message,
+            // The shells are gone with the daemon, if it got them at all.
+            Err(error) => ToWindow::Failed(format!("cannot keep this session: {error}")),
+        };
+        for viewer in self.viewers(&name) {
+            viewer.send(&message);
+            viewer.session = None;
+            viewer.closing = true;
+        }
+        Ok(())
+    }
+
+    /// Takes over a session from a window's own server. Returns its name.
+    fn adopt(
+        &mut self,
+        client: ClientId,
+        mut state: State,
+        env: Vec<(String, String)>,
+        panes: Vec<Adopted>,
+    ) -> io::Result<String> {
+        let settings = self.settings.clone().ok_or_else(|| io::Error::other("no settings"))?;
+        let fds = self.clients.get_mut(&client).and_then(|client| client.take_fds(panes.len()));
+        let fds = fds.ok_or_else(|| io::Error::other("the shells did not arrive"))?;
+        let mut ids = BTreeMap::new();
+        let mut adopted: Vec<(PaneId, crate::pane::Pane)> = Vec::new();
+        for (pane, master) in panes.into_iter().zip(fds) {
+            let id = PaneId(self.new_id());
+            ids.insert(pane.id, id);
+            adopted.push((id, Pane::adopt(pane, master, &settings)?));
+        }
+        let mut tabs = BTreeMap::new();
+        for tab in &mut state.tabs {
+            let id = TabId(self.new_id());
+            tabs.insert(tab.id, id);
+            tab.id = id;
+            let renamed = |pane: PaneId| ids.get(&pane).copied().ok_or(io::ErrorKind::NotFound);
+            tab.layout = tab.layout.clone().try_map(&mut |pane| renamed(pane))?;
+            tab.focus = renamed(tab.focus)?;
+        }
+        state.current = tabs.get(&state.current).copied().unwrap_or(state.tabs[0].id);
+        state.paused = state.paused.iter().filter_map(|pane| ids.get(pane).copied()).collect();
+        let name = if self.is_taken(&state.name) { self.free_name() } else { state.name.clone() };
+        state.name = name.clone();
+        self.panes.extend(adopted);
+        let env = self.session_env(&name, env);
+        self.sessions.push(Session { state, env, left: 0 });
+        self.unsaved = true;
+        Ok(name)
+    }
+
+    /// Whether a session runs or is saved under this name.
+    fn is_taken(&self, name: &str) -> bool {
+        self.sessions.iter().any(|session| session.state.name == name)
+            || self.remembered.iter().flatten().any(|saved| saved.name == name)
+    }
+
+    fn free_name(&self) -> String {
+        (1..).map(|n: u32| n.to_string()).find(|name| !self.is_taken(name)).unwrap_or_default()
+    }
+
+    /// Takes a saved session off the list, to start it or to forget it.
+    fn forget(&mut self, name: &str) -> Option<Saved> {
+        let remembered = self.remembered.as_mut()?;
+        let index = remembered.iter().position(|saved| saved.name == name)?;
+        Some(remembered.remove(index))
+    }
+
+    /// Starts a saved session again. Returns its first pane.
+    fn restore(&mut self, saved: Saved, env: Vec<(String, String)>) -> io::Result<PaneId> {
+        let mut tabs = saved.tabs.into_iter();
+        let first = tabs.next().unwrap_or(Layout::Pane(Start::default()));
+        let pane = self.create(&saved.name, first, env)?;
+        let Some(index) = self.sessions.iter().position(|s| s.state.name == saved.name) else {
+            return Ok(pane);
+        };
+        let env = self.sessions[index].env.clone();
+        let mut ids = vec![self.sessions[index].state.current];
+        for layout in tabs {
+            // A tab that does not start, maybe because its directory is gone,
+            // should not cost the others.
+            if let Ok(tab) = self.start_tab(layout, None, &env, FIRST_SIZE) {
+                ids.push(tab.id);
+                self.sessions[index].add_tab(tab);
+            }
+        }
+        let current = ids.get(saved.current).copied().unwrap_or(ids[0]);
+        self.sessions[index].select(current);
+        Ok(pane)
+    }
+
+    /// The sessions as they can be started again.
+    fn saved(&self) -> Vec<Saved> {
+        let cwd = |pane: &PaneId| self.panes.get(pane).and_then(Pane::cwd);
+        let start = |pane: &PaneId| {
+            let cwd = cwd(pane).and_then(|dir| dir.into_os_string().into_string().ok());
+            Start { cwd, command: None }
+        };
+        let saved = self.sessions.iter().map(|session| Saved {
+            name: session.state.name.clone(),
+            tabs: (session.state.tabs.iter())
+                .map(|tab| {
+                    tab.layout.clone().try_map(&mut |pane| Ok::<_, Infallible>(start(&pane)))
+                })
+                .filter_map(Result::ok)
+                .collect(),
+            current: (session.state.tabs.iter())
+                .position(|tab| tab.id == session.state.current)
+                .unwrap_or(0),
+        });
+        saved.chain(self.remembered.iter().flatten().cloned()).collect()
+    }
+
+    fn save(&mut self) {
+        let Some(file) = self.saved_file.clone() else { return };
+        self.saved_at = Instant::now();
+        self.unsaved = false;
+        // Losing the list after a reboot is not worth stopping the shells for.
+        let _ = saved::store(&file, &self.saved());
+    }
+
+    /// Writes the saved sessions if it is time. Returns when to wake up for
+    /// them at the latest, together with `timeout`.
+    fn save_now_or_later(&mut self, timeout: Option<Duration>) -> Option<Duration> {
+        if self.saved_file.is_none() {
+            return timeout;
+        }
+        let since = self.saved_at.elapsed();
+        let due = if self.unsaved { SAVE_SOON } else { SAVE_ANYWAY };
+        if since >= due && (self.unsaved || !self.sessions.is_empty()) {
+            self.save();
+            return timeout;
+        }
+        if !self.unsaved && self.sessions.is_empty() {
+            return timeout;
+        }
+        let wait = due.saturating_sub(since);
+        Some(timeout.map_or(wait, |timeout| timeout.min(wait)))
+    }
+}
+
+/// Waits for shells that another process has taken over, so that none of
+/// them is left as a zombie.
+fn reap(children: Vec<Child>) {
+    for mut child in children {
+        std::thread::spawn(move || child.wait());
     }
 }

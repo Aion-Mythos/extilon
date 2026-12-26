@@ -2,8 +2,9 @@
 
 A terminal emulator for Wayland, written in Rust with Qt Quick. It knows what
 runs in its tabs: how much a program uses, which ports it listens on, whether it
-runs as root, and whether closing the tab would break something. The shells
-belong to a small daemon, so they keep running when the window closes.
+runs as root, and whether closing the tab would break something. A session you
+keep runs on in a small daemon after its window closes, and the next window
+lists it.
 
 ## Install
 
@@ -34,15 +35,26 @@ Extilon draws with Vulkan if there is a driver for the graphics card
 
 ## Sessions, tabs and panes
 
-A session is a set of tabs, and a tab can be split into panes. Closing the window
-only detaches it: the next `extilon` shows the same session again, with its
-history and running programs. A session ends when its last shell does. Several
-windows can show different sessions, or the same one. The daemon, `extilon-mux`,
-starts by itself and ends with the last session. A reboot ends all of them.
+A session is a set of tabs, and a tab can be split into panes. A new window
+starts its own session, which ends when the window closes, as in any other
+terminal. Closing it asks first if that would interrupt a program on the guard
+list, such as `pacman`.
 
-    extilon                 # the session left last, or a new one
-    extilon attach work     # the session "work", which is created if necessary
-    extilon ls
+To keep a session, press ☆ in the tab bar, or Keep running when closing the
+window asks. Its shells move to the daemon, `extilon-mux`, which starts at that
+moment, and they notice nothing: programs keep running, and the history stays.
+The next window shows the kept sessions on a start page, and ⌂ in the tab bar
+opens that page again. Several windows can show different kept sessions, or the
+same one. The daemon ends with the last of them.
+
+A reboot ends the programs, but not the list. The daemon remembers the tabs and
+panes of each kept session and the folder of every shell. Open such a session
+on the start page, and its shells start again in those folders. Forget removes
+it.
+
+    extilon                 # a new window with a session of its own
+    extilon attach work     # the kept session "work", created if necessary
+    extilon ls              # the kept sessions, and those saved before a reboot
     extilon kill work       # asks for --anyway if it would interrupt pacman
     extilon layout dev      # opens the panes in ~/.config/extilon/layouts/dev.lua
 
@@ -83,7 +95,7 @@ the terminal says what is wrong.
 | Alt+Shift+Arrows | Resize the pane, as dragging its edge does |
 | Ctrl+Shift+Z | Let the pane fill the tab, or end that |
 | Ctrl+Shift+W | Close the pane, and the tab with its last one |
-| Ctrl+Shift+Q | Close the window and leave the session running |
+| Ctrl+Shift+Q | Close the window, and a session that is not kept |
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |
 | Shift+PgUp, Shift+PgDown | Scroll |
 | Ctrl+Shift+F | Show the system information again |
@@ -100,15 +112,16 @@ a pane for its process tree and to pause its program.
 | `pty` | Starts the shell and carries bytes both ways |
 | `core` | Understands escape sequences and keeps the grid; no Qt |
 | `layout` | The tree of panes in a tab; no Qt |
-| `proto` | The messages between the daemon and its windows |
-| `mux` | The daemon: owns the shells and a grid for each pane; no Qt |
+| `proto` | The messages between the shells' server and its windows |
+| `mux` | The server that owns the shells and a grid for each pane, in a window or as the daemon; no Qt |
 | `procwatch` | Reads `/proc` and `/sys`; no Qt |
 | `config` | Runs `init.lua` and layout files and checks them; no Qt |
 | `render` | Turns the grid into one draw call for the scene graph |
 | `app` | The window and the commands |
 
 A key press goes from `app/qml/Terminal.qml` to `app/src/view.rs`, is encoded in
-`core/src/input`, and `app/src/client.rs` sends it to the daemon, where
+`core/src/input`, and `app/src/client.rs` sends it to the server of the
+session, in the window's own process or in the daemon, where
 `mux/src/pane.rs` writes it to the shell. Output goes from there into a
 `core/src/terminal`. What changed on the screen (`mirror.rs`) is sent to every
 window that shows the pane, which applies it to a copy, and

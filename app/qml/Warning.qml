@@ -11,9 +11,11 @@ Popup {
 
     property string text
     property var action
+    // Offered beside closing when the session could run on instead.
+    property var keep: null
 
     at: Qt.point((width - boxWidth) / 2, (height - boxHeight) / 2)
-    boxWidth: Math.min(420, width - 16)
+    boxWidth: Math.min(keep !== null ? 460 : 420, width - 16)
     boxHeight: message.height + 78
     Accessible.role: Accessible.AlertMessage
     Accessible.name: message.text
@@ -47,9 +49,24 @@ Popup {
 
             text: "Cancel"
             focus: true
-            KeyNavigation.tab: confirm
-            KeyNavigation.right: confirm
+            KeyNavigation.tab: dialog.keep !== null ? keeping : confirm
+            KeyNavigation.right: dialog.keep !== null ? keeping : confirm
             onChosen: dialog.closed()
+        }
+
+        Choice {
+            id: keeping
+
+            visible: dialog.keep !== null
+            text: "Keep running"
+            KeyNavigation.tab: confirm
+            KeyNavigation.left: cancel
+            KeyNavigation.right: confirm
+            onChosen: {
+                const keep = dialog.keep;
+                dialog.closed();
+                keep();
+            }
         }
 
         Choice {
@@ -58,50 +75,12 @@ Popup {
             text: "Close"
             accent: Settings.warning
             KeyNavigation.tab: cancel
-            KeyNavigation.left: cancel
+            KeyNavigation.left: dialog.keep !== null ? keeping : cancel
             onChosen: {
                 const action = dialog.action;
                 dialog.closed();
                 action();
             }
-        }
-    }
-
-    component Choice: Rectangle {
-        id: choice
-
-        property alias text: label.text
-        property color accent: Settings.accent
-
-        signal chosen
-
-        width: 84
-        height: 30
-        radius: 4
-        color: Qt.alpha(accent, mouse.containsMouse ? 0.35 : 0.2)
-        border.width: activeFocus ? 2 : 0
-        border.color: accent
-        Accessible.role: Accessible.Button
-        Accessible.name: text
-        Accessible.onPressAction: chosen()
-        Keys.onReturnPressed: chosen()
-        Keys.onEnterPressed: chosen()
-        Keys.onSpacePressed: chosen()
-
-        Text {
-            id: label
-
-            anchors.centerIn: parent
-            color: Settings.foreground
-            font.pixelSize: 13
-        }
-
-        MouseArea {
-            id: mouse
-
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: choice.chosen()
         }
     }
 }

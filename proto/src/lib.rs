@@ -7,6 +7,8 @@
 //! * `message.rs` has every message.
 //! * `frame.rs` turns messages into bytes and back.
 //! * `socket.rs` says where the socket is and who may use it.
+//! * `saved.rs` keeps the layouts of the daemon's sessions on disk, so that
+//!   they can start again after a reboot.
 //!
 //! A connection starts with a greeting from both sides that contains
 //! [`VERSION`], so that programs of different versions do not talk past each
@@ -17,15 +19,19 @@
 
 mod frame;
 mod message;
+pub mod saved;
 mod socket;
 
 pub use frame::{Decoder, FrameError, encode};
 pub use message::{
-    Named, PaneId, PaneSize, Session, SessionInfo, Settings, Start, Tab, TabId, Target, ToDaemon,
-    ToWindow,
+    Adopted, Named, NextShell, PaneId, PaneSize, Session, SessionInfo, Settings, Start, Tab, TabId,
+    Target, ToDaemon, ToWindow,
 };
-pub use socket::{ConnectError, Connection, HELLO_LEN, check_hello, hello, is_same_user, path};
+pub use socket::{
+    ConnectError, Connection, HELLO_LEN, abstract_name, check_hello, connect, hello, is_same_user,
+    path,
+};
 
 /// Version of the messages. It goes up with every change to them, because the
 /// format has no names or types that an older program could skip.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;

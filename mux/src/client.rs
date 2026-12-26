@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The daemon's end of one connection.
 
-use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, IoSliceMut, Write};
+use std::mem::MaybeUninit;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -20,6 +22,10 @@ pub(crate) struct ClientId(pub u32);
 /// program that prints without a break from being drawn a thousand times per
 /// frame.
 const PACE: Duration = Duration::from_millis(2);
+
+/// The most file descriptors that one message can bring, which is the limit
+/// of the kernel.
+const MAX_FDS: usize = 253;
 
 /// What a window has seen of a pane.
 #[derive(Default)]
@@ -42,6 +48,8 @@ pub(crate) struct Client {
     views: BTreeMap<PaneId, View>,
     /// Hang up as soon as everything is sent.
     pub closing: bool,
+    /// File descriptors that came along with messages, for `Adopt`.
+    fds: VecDeque<OwnedFd>,
 }
 
 impl Client {
@@ -55,6 +63,7 @@ impl Client {
             session: None,
             views: BTreeMap::new(),
             closing: false,
+            fds: VecDeque::new(),
         })
     }
 
@@ -64,7 +73,7 @@ impl Client {
 
     /// Reads what has arrived. An error means that the connection is over.
     pub(crate) fn receive(&mut self, buffer: &mut [u8]) -> io::Result<Vec<ToDaemon>> {
-        let count = match self.stream.read(buffer) {
+        let count = match self.read(buffer) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(count) => count,
             Err(error) if is_temporary(&error) => return Ok(Vec::new()),
@@ -90,6 +99,26 @@ impl Client {
             messages.push(message);
         }
         Ok(messages)
+    }
+
+    /// Reads like `read`, and keeps the file descriptors that come along.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
+        let mut control = RecvAncillaryBuffer::new(&mut space);
+        let flags = RecvFlags::CMSG_CLOEXEC | RecvFlags::DONTWAIT;
+        let received = recvmsg(&self.stream, &mut [IoSliceMut::new(buffer)], &mut control, flags);
+        for message in control.drain() {
+            if let RecvAncillaryMessage::ScmRights(fds) = message {
+                self.fds.extend(fds);
+            }
+        }
+        Ok(received?.bytes)
+    }
+
+    /// The file descriptors that came along with a message, oldest first.
+    pub(crate) fn take_fds(&mut self, count: usize) -> Option<Vec<OwnedFd>> {
+        (self.fds.len() >= count).then(|| self.fds.drain(..count).collect())
     }
 
     pub(crate) fn send(&mut self, message: &ToWindow) {

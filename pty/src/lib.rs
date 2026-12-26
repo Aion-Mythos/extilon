@@ -53,7 +53,8 @@ impl From<PtySize> for Winsize {
 pub struct Pty {
     master: OwnedFd,
     shell_pid: u32,
-    /// `None` only while dropping, when a clean-up thread takes it over.
+    /// `None` if another process started the shell and handed it over, or
+    /// while dropping, when a clean-up thread takes it over.
     child: Option<Child>,
 }
 
@@ -101,6 +102,24 @@ impl Pty {
         Ok(Self { master, shell_pid: child.id(), child: Some(child) })
     }
 
+    /// Takes over a shell that another process has started, from the master
+    /// end of its PTY. That process stays its parent and reaps it.
+    pub fn adopt(master: OwnedFd, shell_pid: u32) -> Self {
+        Self { master, shell_pid, child: None }
+    }
+
+    /// Lets go of the shell without hanging it up, so that another process can
+    /// [`adopt`](Self::adopt) it. Gives the master end and, if this process
+    /// started the shell, the handle that has to reap it.
+    pub fn release(self) -> (OwnedFd, Option<Child>) {
+        let mut this = std::mem::ManuallyDrop::new(self);
+        let child = this.child.take();
+        // SAFETY: `this` is never used or dropped again, so the fd is moved
+        // out exactly once.
+        let master = unsafe { std::ptr::read(&raw const this.master) };
+        (master, child)
+    }
+
     /// Process ID of the shell.
     pub fn shell_pid(&self) -> u32 {
         self.shell_pid
@@ -131,6 +150,15 @@ impl Pty {
         Ok(rustix::termios::tcsetwinsize(&self.master, size.into())?)
     }
 
+    /// A stopped process only acts on SIGHUP after SIGCONT, so a paused tab
+    /// needs both. Failures mean the process is already gone.
+    fn hang_up(&self) {
+        for pgid in [Some(self.shell_pid), self.foreground_pgid()].into_iter().flatten() {
+            let _ = signal_group(pgid, Signal::HUP);
+            let _ = signal_group(pgid, Signal::CONT);
+        }
+    }
+
     /// Process group that currently owns the terminal, if there is one.
     pub fn foreground_pgid(&self) -> Option<u32> {
         let pgid = rustix::termios::tcgetpgrp(&self.master).ok()?;
@@ -141,17 +169,18 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         let Some(mut child) = self.child.take() else {
+            // An adopted shell is not ours to reap. Its ID may already belong
+            // to somebody else, unless it still leads the session of the PTY.
+            let sid = rustix::termios::tcgetsid(&self.master).ok();
+            if sid.is_some_and(|sid| sid.as_raw_nonzero().get().cast_unsigned() == self.shell_pid) {
+                self.hang_up();
+            }
             return;
         };
         if let Ok(Some(_)) = child.try_wait() {
             return;
         }
-        // A stopped process only acts on SIGHUP after SIGCONT, so a paused tab
-        // needs both. Failures mean the process is already gone.
-        for pgid in [Some(self.shell_pid), self.foreground_pgid()].into_iter().flatten() {
-            let _ = signal_group(pgid, Signal::HUP);
-            let _ = signal_group(pgid, Signal::CONT);
-        }
+        self.hang_up();
         // Reap the shell off-thread, because it may take a moment to save its
         // history. SIGKILL is the last resort for one that ignores the hangup.
         std::thread::spawn(move || {

@@ -13,6 +13,7 @@ extilon-layout.workspace = true
 extilon-procwatch.workspace = true
 extilon-proto.workspace = true
 extilon-pty.workspace = true
+postcard.workspace = true
 rustix.workspace = true
 
 [lints]
