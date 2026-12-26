@@ -34,8 +34,6 @@
 - The commands of a layout start before the window knows how large each pane is.
   What they print in the first moment is wrapped again afterwards, so columns
   such as those of `ls` can look broken.
-- In a narrow pane, text beside the fetch's logo is cut off, and stays so when
-  the pane grows. Ctrl+Shift+F shows it again.
 
 ## vttest
 
@@ -71,8 +69,8 @@ The other menus were not run. Menu 4 needs lines of double size, see below.
 - Lines of double width or height (`ESC # 3` to `ESC # 6`) look normal.
 - Switching to 132 columns clears the screen, but does not resize the window.
 - The real Latin-1 set (`ESC - A`) is not supported. Programs use UTF-8 instead.
-- Links from programs (OSC 8) open with Ctrl+click, but are not underlined
-  while the mouse is over them. Only web, mail and local file links open.
+- Links from programs (OSC 8) open with Ctrl+click. Only web, mail and local
+  file links open.
 - Programs can write to the clipboard (OSC 52) but not read it. This is on
   purpose: anything you `cat` could otherwise read it.
 - The keypad has no application mode, and no codes of its own in the kitty

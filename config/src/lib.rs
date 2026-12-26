@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The configuration of Extilon.
 //!
-//! `init.lua` returns a table. [`Config::load`] runs it, checks every value
+//! `init.lua` returns a table. [`Config::load`] runs it, lays over it what
+//! the settings page of the window chose (see [`choices`]), checks every value
 //! and gives back plain Rust structs, so that Lua stays inside this crate.
 //! [`watch`] calls back when a file changes.
 //!
 //! A mistake never leaves half a configuration behind: loading either gives a
 //! complete [`Config`] or a [`ConfigError`] of one line for the user to read.
 
+pub mod choices;
 mod files;
 mod layout;
 mod lua;
@@ -127,7 +129,7 @@ pub const FETCH_MODULES: [&str; 13] = [
 ];
 
 /// Every action that has a shortcut, with the default.
-const KEYS: [(&str, &str); 21] = [
+const KEYS: [(&str, &str); 22] = [
     ("new_tab", "Ctrl+Shift+T"),
     ("next_tab", "Ctrl+Tab"),
     ("previous_tab", "Ctrl+Shift+Tab"),
@@ -149,6 +151,7 @@ const KEYS: [(&str, &str); 21] = [
     ("page_up", "Shift+PgUp"),
     ("page_down", "Shift+PgDown"),
     ("fetch", "Ctrl+Shift+F"),
+    ("settings", "Ctrl+,"),
 ];
 
 const GUARD: [&str; 9] =
@@ -186,11 +189,22 @@ impl Config {
     /// Fails if a file cannot be read, if Lua reports an error, or if a
     /// setting is unknown or has a value that makes no sense.
     pub fn load(dir: &Path) -> Result<Self, ConfigError> {
-        let Some(source) = files::read_optional(&dir.join("init.lua"))? else {
+        let init = files::read_optional(&dir.join("init.lua"))?;
+        let settings = files::read_optional(&dir.join(choices::FILE))?;
+        if init.is_none() && settings.is_none() {
             return Ok(Self::default());
-        };
+        }
         let lua = lua::state(dir)?;
-        let table = lua::run(&lua, "init.lua", &source)?;
+        let table = match &init {
+            Some(source) => lua::run(&lua, "init.lua", source)?,
+            None => lua.create_table().map_err(|error| ConfigError::new(error.to_string()))?,
+        };
+        // What the settings page chose comes last, so that it counts.
+        if let Some(source) = &settings {
+            let over = lua::run(&lua, choices::FILE, source)?;
+            choices::lay_over(&table, &over)
+                .map_err(|error| ConfigError::new(format!("{}: {error}", choices::FILE)))?;
+        }
         let mut root = Section::new("", table);
         let default = Self::default();
 

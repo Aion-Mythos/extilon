@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cxx_qt::Threading;
 use cxx_qt_lib::{QList, QString, QVariant};
-use extilon_config::Config;
+use extilon_config::choices::{self, Choice};
+use extilon_config::{Config, FetchLogo, FetchShow, Theme};
+use extilon_core::terminal::CursorShape;
 
+use crate::desktop;
 use crate::mux::object;
 
 #[cxx_qt::bridge]
@@ -15,6 +18,9 @@ mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
 
         include!("cxx-qt-lib/qlist.h");
         #[rust_name = "QListQVariant"]
@@ -47,6 +53,40 @@ mod ffi {
         /// QML to ask again after a change.
         #[qinvokable]
         fn shortcut(self: &Self, action: &QString, revision: i32) -> QString;
+
+        /// What the settings page shows: each setting by its key in
+        /// `choices::KEYS`, as the configuration has it now, and whether the
+        /// page has chosen it.
+        #[qinvokable]
+        fn page(self: &Self, revision: i32) -> QListQVariant;
+
+        /// The themes, each with its `name` and a few `colors` to show.
+        #[qinvokable]
+        fn themes(self: &Self) -> QListQVariant;
+
+        /// The names of the monospace fonts.
+        #[qinvokable]
+        fn fonts(self: &Self) -> QListQVariant;
+
+        /// Chooses a setting on the page that is a name.
+        #[qinvokable]
+        fn choose_text(self: Pin<&mut Self>, key: &QString, value: &QString);
+
+        /// Chooses a setting on the page that is a number.
+        #[qinvokable]
+        fn choose_number(self: Pin<&mut Self>, key: &QString, value: f64);
+
+        /// Chooses a setting on the page that is on or off.
+        #[qinvokable]
+        fn choose_flag(self: Pin<&mut Self>, key: &QString, value: bool);
+
+        /// Lets `init.lua` decide a setting again.
+        #[qinvokable]
+        fn reset(self: Pin<&mut Self>, key: &QString);
+
+        /// Opens `init.lua` in the program that edits Lua files.
+        #[qinvokable]
+        fn open_init(self: Pin<&mut Self>);
     }
 
     impl cxx_qt::Threading for Settings {}
@@ -140,10 +180,136 @@ impl ffi::Settings {
         self.set_revision(revision);
     }
 
+    fn page(&self, _revision: i32) -> QList<QVariant> {
+        let config = current();
+        let chosen = choices::load(&extilon_config::directory()).unwrap_or_default();
+        let mut list = QList::default();
+        for key in choices::KEYS {
+            let value = match key {
+                "theme" => text(&config.theme.name),
+                "font.family" => text(&config.font.family),
+                "font.size" => QVariant::from(&config.font.size),
+                "cursor.shape" => text(match config.cursor.shape {
+                    CursorShape::Block => "block",
+                    CursorShape::Underline => "underline",
+                    CursorShape::Bar => "bar",
+                }),
+                "cursor.blink" => QVariant::from(&config.cursor.blink),
+                "padding" => QVariant::from(&f64::from(config.padding)),
+                "panes.dim" => QVariant::from(&config.dim),
+                "scrollback" => QVariant::from(&(config.scrollback as f64)),
+                "fetch.show" => text(match config.fetch.show {
+                    FetchShow::FirstTab => "first-tab",
+                    FetchShow::EveryTab => "every-tab",
+                    FetchShow::Never => "never",
+                }),
+                "fetch.logo" => text(match config.fetch.logo {
+                    FetchLogo::Builtin => "extilon",
+                    FetchLogo::Ascii => "ascii",
+                    FetchLogo::Hidden => "none",
+                    FetchLogo::File(_) => "file",
+                }),
+                _ => QVariant::default(),
+            };
+            list.append(object(&[
+                ("key", text(key)),
+                ("value", value),
+                ("chosen", QVariant::from(&chosen.contains_key(key))),
+            ]));
+        }
+        list
+    }
+
+    fn themes(&self) -> QList<QVariant> {
+        let dir = extilon_config::directory();
+        let mut list = QList::default();
+        for name in choices::themes(&dir) {
+            // A theme with a mistake is not offered.
+            let Ok(theme) = Theme::load(&dir, &name) else { continue };
+            let palette = &theme.palette;
+            let mut colors = QList::<QVariant>::default();
+            let shown = [palette.background, palette.foreground, theme.accent];
+            for color in shown.iter().chain(&palette.colors[1..7]) {
+                colors.append(text(&color.to_string()));
+            }
+            list.append(object(&[("name", text(&name)), ("colors", QVariant::from(&colors))]));
+        }
+        list
+    }
+
+    fn fonts(&self) -> QList<QVariant> {
+        let mut list = QList::default();
+        monospace_fonts().iter().for_each(|name| list.append(text(name)));
+        list
+    }
+
+    fn choose_text(self: Pin<&mut Self>, key: &QString, value: &QString) {
+        let key = key.to_string();
+        // The logo of Extilon is what happens without a choice.
+        let choice = match (key.as_str(), value.to_string().as_str()) {
+            ("fetch.logo", "extilon") => None,
+            ("fetch.logo", "none") => Some(Choice::Flag(false)),
+            (_, value) => Some(Choice::Text(value.to_owned())),
+        };
+        self.write(&key, choice);
+    }
+
+    fn choose_number(self: Pin<&mut Self>, key: &QString, value: f64) {
+        self.write(&key.to_string(), Some(Choice::Number(value)));
+    }
+
+    fn choose_flag(self: Pin<&mut Self>, key: &QString, value: bool) {
+        self.write(&key.to_string(), Some(Choice::Flag(value)));
+    }
+
+    fn reset(self: Pin<&mut Self>, key: &QString) {
+        self.write(&key.to_string(), None);
+    }
+
+    /// Writes a choice. The watcher notices the file and loads it.
+    fn write(self: Pin<&mut Self>, key: &str, choice: Option<Choice>) {
+        if let Err(error) = choices::set(&extilon_config::directory(), key, choice) {
+            self.set_error(QString::from(&error.to_string()));
+        }
+    }
+
+    fn open_init(mut self: Pin<&mut Self>) {
+        let dir = extilon_config::directory();
+        if let Err(error) = extilon_config::install_defaults(&dir) {
+            self.as_mut().set_error(QString::from(&error.to_string()));
+        }
+        let address = format!("file://{}", dir.join("init.lua").display());
+        if desktop::open_link(&QString::from(&address)) != 0 {
+            let text = format!("Nothing opens {}", dir.join("init.lua").display());
+            self.as_mut().set_error(QString::from(&text));
+        }
+    }
+
     fn shortcut(&self, action: &QString, _revision: i32) -> QString {
         let action = action.to_string();
         let config = current();
         let found = config.keys.iter().find(|(name, _)| *name == action);
         found.map(|(_, keys)| QString::from(keys)).unwrap_or_default()
     }
+}
+
+fn text(text: &str) -> QVariant {
+    QVariant::from(&QString::from(text))
+}
+
+/// The families of the monospace fonts, as fontconfig lists them, sorted.
+fn monospace_fonts() -> Vec<String> {
+    let output = std::process::Command::new("fc-list").args([":spacing=mono", "family"]).output();
+    let Ok(output) = output else { return Vec::new() };
+    let text = String::from_utf8_lossy(&output.stdout);
+    // A font with several names lists them separated by commas.
+    let mut names: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.split(',').next())
+        .map(|name| name.trim().replace('\\', ""))
+        .filter(|name| !name.is_empty() && !name.contains("Emoji"))
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
 }

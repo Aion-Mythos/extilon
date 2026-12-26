@@ -92,6 +92,7 @@ TerminalView {
                 view.menuRequested(mapToItem(null, mouse.x, mouse.y));
         }
         onPositionChanged: mouse => view.mouseMove(mouse.x, mouse.y, mouse.buttons, mouse.modifiers)
+        onExited: view.mouseLeft()
         onReleased: mouse => view.mouseRelease(mouse.x, mouse.y, mouse.button, mouse.modifiers)
         onWheel: wheel => view.wheel(wheel.x, wheel.y, wheel.angleDelta.x, wheel.angleDelta.y, wheel.modifiers)
     }

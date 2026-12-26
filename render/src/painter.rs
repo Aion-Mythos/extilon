@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use extilon_core::cell::{Cell, Flags, ImageTile, Underline};
+use extilon_core::cell::{Action, Cell, Flags, ImageTile, Underline};
 use extilon_core::color::{Color, Palette, Rgb};
 use extilon_core::grid::{LineId, Row};
 use extilon_core::image::{Picture as Image, PictureTile};
@@ -36,6 +36,8 @@ pub struct View {
     pub cursor_on: bool,
     /// Whether blinking text is in its hidden phase.
     pub blink_off: bool,
+    /// The address of the link under the mouse, which is underlined.
+    pub hovered_link: Option<String>,
     /// Text that an input method is still composing.
     pub preedit: String,
 }
@@ -488,6 +490,16 @@ impl FrameBuilder<'_> {
             self.glyph(x, y, cell, text);
         }
         self.lines(x, y, cell, text);
+        if self.is_hovered(cell) && cell.flags.underline() == Underline::None {
+            let Metrics { cell_width, underline_top, line_width, .. } = self.metrics;
+            self.canvas.fill(x, y + underline_top, cell_width as i32, line_width as i32, text);
+        }
+    }
+
+    fn is_hovered(&self, cell: &Cell) -> bool {
+        let Some(hovered) = &self.view.hovered_link else { return false };
+        let action = cell.extra.as_ref().and_then(|extra| extra.action.as_deref());
+        matches!(action, Some(Action::Link(address)) if address == hovered)
     }
 
     fn glyph(&mut self, x: i32, y: i32, cell: &Cell, color: Rgb) {

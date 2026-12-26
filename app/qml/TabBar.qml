@@ -9,6 +9,7 @@ Item {
 
     signal menuRequested(int index, point at)
     signal savedRequested
+    signal settingsRequested
 
     Row {
         id: row
@@ -68,6 +69,14 @@ Item {
             height: end.height
             width: end.height
             onClicked: bar.savedRequested()
+        }
+
+        IconButton {
+            text: "⚙"
+            label: "Settings (" + Settings.shortcut("settings", Settings.revision) + ")"
+            height: end.height
+            width: end.height
+            onClicked: bar.settingsRequested()
         }
     }
 }

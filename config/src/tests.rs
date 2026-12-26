@@ -211,3 +211,41 @@ fn mistakes_in_a_layout_say_where_they_are() {
     let missing = load_layout(Path::new("/no"), "dev").expect_err("does not exist").to_string();
     assert_eq!(missing, "there is no /no/layouts/dev.lua");
 }
+
+#[test]
+fn the_settings_page_comes_after_init_lua() {
+    use choices::Choice;
+    let dir =
+        Dir::new("-- mine\nreturn { font = { family = \"Iosevka\", size = 10 }, padding = 3 }");
+    choices::set(&dir.0, "font.size", Some(Choice::Number(13.5))).expect("writes");
+    choices::set(&dir.0, "theme", Some(Choice::Text("nord".into()))).expect("writes");
+    choices::set(&dir.0, "fetch.logo", Some(Choice::Flag(false))).expect("writes");
+    choices::set(&dir.0, "cursor.shape", Some(Choice::Text("a \"bar\"\n".into()))).expect("writes");
+    choices::set(&dir.0, "cursor.shape", Some(Choice::Text("bar".into()))).expect("writes");
+    assert!(choices::set(&dir.0, "guard", None).is_err(), "not on the page");
+
+    let config = Config::load(&dir.0).expect("valid");
+    assert_eq!((config.font.family.as_str(), config.font.size), ("Iosevka", 13.5));
+    assert_eq!((config.padding, config.theme.name.as_str()), (3.0, "nord"));
+    assert_eq!(config.fetch.logo, FetchLogo::Hidden);
+    assert_eq!(config.cursor.shape, CursorShape::Bar);
+    let chosen = choices::load(&dir.0).expect("readable");
+    assert_eq!(chosen.len(), 4);
+    assert_eq!(chosen["font.size"], Choice::Number(13.5));
+    // init.lua is untouched.
+    assert!(fs::read_to_string(dir.0.join("init.lua")).expect("there").starts_with("-- mine"));
+
+    for key in ["font.size", "theme", "fetch.logo", "cursor.shape"] {
+        choices::set(&dir.0, key, None).expect("writes");
+    }
+    assert!(!dir.0.join(choices::FILE).exists(), "nothing is left to choose");
+    assert_eq!(Config::load(&dir.0).map(|config| config.font.size), Ok(10.0));
+}
+
+#[test]
+fn themes_are_listed_once() {
+    let dir = Dir::new("");
+    fs::write(dir.0.join("themes/mine.lua"), "return {}").expect("writable");
+    fs::write(dir.0.join("themes/nord.lua"), "return {}").expect("writable");
+    assert_eq!(choices::themes(&dir.0), ["catppuccin-mocha", "mine", "nord"]);
+}

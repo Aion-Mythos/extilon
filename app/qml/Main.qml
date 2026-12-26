@@ -90,6 +90,7 @@ Window {
     }
 
     function showSaved() {
+        settingsPage.active = false;
         Mux.lookForSaved();
         startPage.active = true;
     }
@@ -98,6 +99,16 @@ Window {
         startPage.active = false;
         currentView?.forceActiveFocus();
     }
+
+    function toggleSettings() {
+        startPage.active = false;
+        settingsPage.active = !settingsPage.active;
+        if (!settingsPage.active)
+            currentView?.forceActiveFocus();
+    }
+
+    // A page covers the panes: the saved sessions or the settings.
+    readonly property bool pageOpen: startPage.active || settingsPage.active
 
     function closePopup() {
         popup.sourceComponent = undefined;
@@ -131,7 +142,7 @@ Window {
     }
     onCurrentViewChanged: {
         // An open popup keeps the keyboard, and gives it back when it closes.
-        if (popup.status === Loader.Null && !startPage.active)
+        if (popup.status === Loader.Null && !pageOpen)
             currentView?.forceActiveFocus();
     }
     Component.onCompleted: {
@@ -242,6 +253,7 @@ Window {
             active: window.started
             sourceComponent: TabBar {
                 onSavedRequested: startPage.active ? window.hideSaved() : window.showSaved()
+                onSettingsRequested: window.toggleSettings()
                 onMenuRequested: (index, at) => {
                     const view = window.viewOf(Mux.tabs[index].focus, views.count);
                     window.popupTab = index;
@@ -298,6 +310,18 @@ Window {
             onLoaded: item.forceActiveFocus()
             sourceComponent: StartPage {
                 onClosed: window.hideSaved()
+            }
+        }
+
+        Loader {
+            id: settingsPage
+
+            anchors.fill: parent
+            active: false
+            focus: active
+            onLoaded: item.forceActiveFocus()
+            sourceComponent: SettingsPage {
+                onClosed: window.toggleSettings()
             }
         }
 
@@ -382,7 +406,7 @@ Window {
         property bool usable: true
 
         sequence: Settings.shortcut(name, Settings.revision)
-        enabled: usable && sequence !== "" && popup.status === Loader.Null && !startPage.active
+        enabled: usable && sequence !== "" && popup.status === Loader.Null && !window.pageOpen
     }
 
     Action {
@@ -467,5 +491,11 @@ Window {
     Action {
         name: "fetch"
         onActivated: window.currentView?.showFetch()
+    }
+    // Also while a page is open, to close it again.
+    Shortcut {
+        sequence: Settings.shortcut("settings", Settings.revision)
+        enabled: sequence !== "" && popup.status === Loader.Null
+        onActivated: window.toggleSettings()
     }
 }

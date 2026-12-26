@@ -42,12 +42,13 @@
 ---@field resize_down? string|false Default "Alt+Shift+Down".
 ---@field zoom? string|false Lets the pane fill the tab, or ends that. Default "Ctrl+Shift+Z".
 ---@field close_pane? string|false The last pane closes its tab. Default "Ctrl+Shift+W".
----@field detach? string|false Closes the window. Its session keeps running. Default "Ctrl+Shift+Q".
+---@field detach? string|false Closes the window, and its session unless it is kept. Default "Ctrl+Shift+Q".
 ---@field copy? string|false Default "Ctrl+Shift+C".
 ---@field paste? string|false Default "Ctrl+Shift+V".
 ---@field page_up? string|false Default "Shift+PgUp".
 ---@field page_down? string|false Default "Shift+PgDown".
 ---@field fetch? string|false Shows the fetch again. Default "Ctrl+Shift+F".
+---@field settings? string|false Opens the settings page, and closes it. Default "Ctrl+,".
 ---@field layouts? table<string, string> Opens a layout in a new tab, such as `{ dev = "Ctrl+Alt+D" }` for layouts/dev.lua.
 
 ---@class extilon.Fetch

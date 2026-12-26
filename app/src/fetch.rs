@@ -84,15 +84,22 @@ impl Fetch {
 
     /// Lays the fetch out in rows of `cols` cells.
     pub(crate) fn rows(&self, cols: usize) -> Vec<Row> {
-        let with_logo = self.logo != FetchLogo::Hidden && cols >= COLS_FOR_LOGO;
+        let label_width = self.lines.iter().map(|line| line.label.chars().count()).max();
+        let label_width = label_width.unwrap_or(0);
+        let text_width = self.lines.iter().map(|line| line.text.chars().count()).max();
+        let needed = label_width + 2 + text_width.unwrap_or(0);
+        // The logo only comes along if nothing beside it has to be cut off.
+        let with_logo =
+            self.logo != FetchLogo::Hidden && cols >= COLS_FOR_LOGO.max(TEXT_COL + needed);
         let logo_rows = if with_logo { ASCII_LOGO.len() } else { 0 };
         // The extra row separates the fetch from the prompt.
         let height = logo_rows.max(self.lines.len()) + 1;
         let text_col = if with_logo { TEXT_COL } else { 0 };
 
         // A terminal of its own already knows about colours and wide
-        // characters. Without autowrap it cuts long lines off.
-        let mut canvas = Terminal::new(height, cols, 0);
+        // characters. Without autowrap it cuts long lines off, so it is as
+        // wide as the longest one.
+        let mut canvas = Terminal::new(height, cols.max(needed), 0);
         canvas.feed(b"\x1b[?7l");
         if with_logo {
             for (row, art) in ASCII_LOGO.iter().enumerate() {
@@ -103,14 +110,13 @@ impl Fetch {
         }
         // Centred, because the logo is often higher.
         let first = logo_rows.saturating_sub(self.lines.len()) / 2;
-        let label_width = self.lines.iter().map(|line| line.label.chars().count()).max();
-        let width = label_width.unwrap_or(0);
         for (row, Line { label, text, action }) in (first..).zip(&self.lines) {
             let style = if action.is_some() { "\x1b[4m" } else { "" };
             // A line break would leave the place that belongs to this line.
             let text = text.replace(['\n', '\r'], " ");
             let place = format!("\x1b[{};{}H", row + 1, text_col + 1);
-            let line = format!("{place}\x1b[0;1;34m{label:width$}\x1b[0m  {style}{text}\x1b[0m");
+            let line =
+                format!("{place}\x1b[0;1;34m{label:label_width$}\x1b[0m  {style}{text}\x1b[0m");
             canvas.feed(line.as_bytes());
         }
 
@@ -120,11 +126,24 @@ impl Fetch {
         }
         for (row, line) in rows[first..].iter_mut().zip(&self.lines) {
             if let Some(action) = &line.action {
-                add_action(row, text_col + width + 2, action);
+                add_action(row, text_col + label_width + 2, action);
             }
         }
-        rows
+        rows.into_iter().flat_map(|row| wrap(row, cols)).collect()
     }
+}
+
+/// Wraps a row that is too wide, the way the terminal would have. When the pane
+/// grows, the terminal joins the parts again.
+fn wrap(mut row: Row, cols: usize) -> Vec<Row> {
+    row.cells.truncate(row.used().max(1));
+    let mut parts = Vec::new();
+    while row.cells.len() > cols {
+        let rest = row.cells.split_off(cols.max(1));
+        parts.push(Row { cells: std::mem::replace(&mut row.cells, rest), wrapped: true });
+    }
+    parts.push(row);
+    parts
 }
 
 /// Marks the cells of the logo as parts of the picture. Their text stays, for
@@ -267,6 +286,21 @@ mod tests {
         let rows = fetch(FetchLogo::Ascii).rows(80);
         assert!(!has_picture(&rows) && text(&rows[0]).starts_with(r"\\\\"));
         assert_eq!(fetch(FetchLogo::Hidden).rows(80).len(), 3);
+    }
+
+    #[test]
+    fn nothing_is_cut_off() {
+        let long = Line::new("CPU", "x".repeat(50));
+        let fetch = Fetch { lines: vec![Line::new("OS", "Arch"), long], logo: FetchLogo::Builtin };
+        let has_picture = |rows: &[Row]| rows.iter().any(|row| row.cells[0].extra.is_some());
+        // Too narrow for the logo beside 55 columns of text.
+        assert!(!has_picture(&fetch.rows(70)));
+        assert!(has_picture(&fetch.rows(80)));
+        let rows = fetch.rows(30);
+        let texts: Vec<_> = rows.iter().map(text).collect();
+        assert_eq!(texts.len(), 4, "{texts:?}");
+        assert!(rows[1].wrapped && !rows[2].wrapped);
+        assert_eq!(texts[1].len() + texts[2].len(), "CPU  ".len() + 50);
     }
 
     #[test]

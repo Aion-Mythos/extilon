@@ -42,7 +42,12 @@ impl Default for Theme {
 }
 
 impl Theme {
-    pub(crate) fn load(dir: &Path, name: &str) -> Result<Self, ConfigError> {
+    /// Loads `themes/NAME.lua`, or the built-in theme of that name.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no such theme or it is wrong.
+    pub fn load(dir: &Path, name: &str) -> Result<Self, ConfigError> {
         // A name, not a path: it must not lead out of the directory.
         if name.is_empty() || name.contains(['/', '\0']) {
             return Err(ConfigError::new(format!("\"{name}\" is not the name of a theme")));

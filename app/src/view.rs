@@ -118,6 +118,10 @@ mod ffi {
         #[qinvokable]
         fn mouse_move(self: Pin<&mut Self>, x: f64, y: f64, buttons: i32, modifiers: i32);
 
+        /// The mouse has left the pane.
+        #[qinvokable]
+        fn mouse_left(self: Pin<&mut Self>);
+
         #[qinvokable]
         fn mouse_release(self: Pin<&mut Self>, x: f64, y: f64, button: i32, modifiers: i32);
 
@@ -311,6 +315,22 @@ impl ffi::TerminalView {
         self.redraw();
     }
 
+    fn mouse_left(mut self: Pin<&mut Self>) {
+        self.as_mut().set_over_link(false);
+        self.set_hovered_link(None);
+    }
+
+    /// Underlines the link under the mouse, which a program has printed.
+    fn set_hovered_link(mut self: Pin<&mut Self>, address: Option<String>) {
+        let painter = self.as_mut().painter();
+        if painter.view().hovered_link != address {
+            let mut view = painter.view().clone();
+            view.hovered_link = address;
+            painter.set_view(view);
+            self.redraw();
+        }
+    }
+
     fn set_blink_off(mut self: Pin<&mut Self>, off: bool) {
         let painter = self.as_mut().painter();
         if painter.view().blink_off != off {
@@ -465,8 +485,14 @@ impl ffi::TerminalView {
         let button = held.map_or(MouseButton::None, qt_button);
         let Some(origin) = self.pressed else {
             let ctrl = keymap::mods(modifiers).contains(Mods::CTRL);
-            let over_link = self.action_at(at).is_some_and(|action| opens(&action, ctrl));
+            let action = self.action_at(at);
+            let over_link = action.as_ref().is_some_and(|action| opens(action, ctrl));
             self.as_mut().set_over_link(over_link);
+            let hovered = match action.as_deref() {
+                Some(Action::Link(address)) => Some(address.clone()),
+                _ => None,
+            };
+            self.as_mut().set_hovered_link(hovered);
             self.report_mouse(MouseKind::Move, button, at, keymap::mods(modifiers));
             return;
         };

@@ -79,7 +79,13 @@ and opened again.
 
 ## Configuration
 
-The first start writes `~/.config/extilon/init.lua`, two themes and a file that
+⚙ in the tab bar, or Ctrl+comma, opens the settings page: the theme, the font,
+the cursor, the space around the text, how much other panes fade, the history,
+and the system information. Each change applies at once.
+
+The page writes `~/.config/extilon/settings.lua`, which comes after `init.lua`,
+so `init.lua` stays as you wrote it. Everything else, such as shortcuts and
+layouts, is in `init.lua`. The first start writes it, two themes and a file that
 teaches editors with the Lua language server every setting. Changes apply when
 you save. After a mistake the last good settings stay, and a line at the top of
 the terminal says what is wrong.
@@ -99,6 +105,7 @@ the terminal says what is wrong.
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy, paste |
 | Shift+PgUp, Shift+PgDown | Scroll |
 | Ctrl+Shift+F | Show the system information again |
+| Ctrl+comma | Open the settings page, and close it |
 
 Hold Ctrl and click a link that a program printed, such as one from `ls
 --hyperlink`, to open it. Hold Shift to select text in a program that uses the
