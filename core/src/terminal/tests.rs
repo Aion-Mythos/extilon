@@ -518,6 +518,47 @@ fn clipboard_can_be_written_but_not_read() {
     assert_eq!(term.take_replies(), b"");
 }
 
+#[test]
+fn only_visible_blinking_text_needs_the_timer() {
+    assert!(!after("plain").view_blinks());
+    assert!(after("a\x1b[5mb").view_blinks());
+    // Blinking spaces and hidden text look the same in both phases.
+    assert!(!after("\x1b[5m   \x1b[8mx").view_blinks());
+    assert!(after("\x1b[5;4m ").view_blinks());
+    // Scrolled out of the view, it does not count.
+    let mut term = after(&format!("\x1b[5mx\x1b[m\r\n{ABCD}"));
+    assert!(!term.view_blinks());
+    term.scroll_view(2);
+    assert!(term.view_blinks());
+}
+
+#[test]
+fn osc_8_makes_the_text_in_between_a_link() {
+    use crate::cell::Action;
+    let link = |term: &Terminal, col: usize| {
+        let cell = term.grid().row(0).cell(col);
+        cell.extra.as_ref().and_then(|extra| extra.action.as_deref().cloned())
+    };
+    let site = Some(Action::Link("https://example.org".into()));
+    let term = after("a\x1b]8;;https://example.org\x1b\\bc\x1b]8;;\x1b\\d");
+    assert_eq!(
+        [link(&term, 0), link(&term, 1), link(&term, 2), link(&term, 3)],
+        [None, site.clone(), site.clone(), None]
+    );
+    assert!(term.grid().row(0).cell(3).extra.is_none());
+
+    // A style reset keeps the link, and an id changes nothing.
+    let term = after("\x1b]8;id=7;https://example.org\x07\x1b[1ma\x1b[0mb\x1b[m");
+    assert_eq!([link(&term, 0), link(&term, 1)], [site.clone(), site]);
+
+    // Too long, or with bytes that must be escaped: no link.
+    let long = format!("\x1b]8;;https://{}\x07a", "x".repeat(3000));
+    assert_eq!(link(&after(&long), 0), None);
+    assert_eq!(link(&after("\x1b]8;;https://a b\u{e9}\x07a"), 0), None);
+    // Erased cells are no link.
+    assert_eq!(link(&after("\x1b]8;;https://example.org\x07a\x1b[1K"), 0), None);
+}
+
 // --- The window's side --------------------------------------------------------------
 
 #[test]

@@ -101,14 +101,18 @@ pub enum Underline {
     Dashed = 5,
 }
 
-/// What a click on a cell does. Only the built-in fetch creates these;
-/// programs in the terminal cannot.
+/// What a click on a cell does. Only the built-in fetch creates `Copy` and
+/// `OpenDirectory`. Programs in the terminal can create only `Link`, with
+/// OSC 8, and a link opens only on Ctrl+click, so that a program cannot make a
+/// plain click do something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     /// Copy this text to the clipboard.
     Copy(String),
     /// Open this directory in the file manager.
     OpenDirectory(String),
+    /// Open this address, which a program gave with OSC 8.
+    Link(String),
 }
 
 /// One tile of an image: the part that covers a single cell.

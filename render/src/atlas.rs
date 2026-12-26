@@ -22,14 +22,40 @@ pub(crate) struct Slot {
     pub(crate) colored: bool,
 }
 
+/// What has to be sent to the graphics card since the last upload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// Nothing.
+    None,
+    /// Only this rectangle: x, y, width and height in pixels.
+    Part(u32, u32, u32, u32),
+    /// The whole texture, because it is new or has grown.
+    Whole,
+}
+
+impl Change {
+    /// Adds a rectangle to what has changed.
+    fn add(self, x: u32, y: u32, width: u32, height: u32) -> Self {
+        match self {
+            Self::None => Self::Part(x, y, width, height),
+            Self::Part(left, top, w, h) => {
+                let (right, bottom) = ((left + w).max(x + width), (top + h).max(y + height));
+                let (left, top) = (left.min(x), top.min(y));
+                Self::Part(left, top, right - left, bottom - top)
+            }
+            Self::Whole => Self::Whole,
+        }
+    }
+}
+
 /// The texture as it is kept in memory. It is always square.
 pub(crate) struct Atlas {
     image: Pixels,
     /// Where the next picture goes, and the height of the current shelf.
     next: (u32, u32),
     shelf: u32,
-    /// Set when the image differs from what was last uploaded.
-    changed: bool,
+    /// How the image differs from what was last uploaded.
+    changed: Change,
 }
 
 impl Atlas {
@@ -40,7 +66,7 @@ impl Atlas {
             image: Pixels::new(FIRST_SIZE, FIRST_SIZE, true),
             next: (GAP, GAP),
             shelf: 0,
-            changed: true,
+            changed: Change::Whole,
         };
         let white = atlas.insert(&Pixels::from_fn(3, 3, |_, _| 1.0));
         debug_assert_eq!(white.map(|slot| (slot.x, slot.y)), Some((GAP, GAP)));
@@ -58,9 +84,10 @@ impl Atlas {
         &self.image.data
     }
 
-    /// Whether the image changed since the last call.
-    pub(crate) fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.changed)
+    /// What changed since the last call. Pictures are packed along shelves, so
+    /// the new ones of a frame are usually a thin strip.
+    pub(crate) fn take_changed(&mut self) -> Change {
+        std::mem::replace(&mut self.changed, Change::None)
     }
 
     /// Stores a picture. Returns `None` when the atlas is full.
@@ -87,7 +114,7 @@ impl Atlas {
         self.image.blend(pixels, x, y);
         self.next.0 += width + GAP;
         self.shelf = self.shelf.max(height);
-        self.changed = true;
+        self.changed = self.changed.add(x, y, width, height);
         Some(Slot { x, y, width, height, colored: pixels.colored })
     }
 
@@ -95,6 +122,7 @@ impl Atlas {
     fn grow(&mut self) {
         let size = self.size() * 2;
         self.image = self.image.crop(0, 0, size, size);
+        self.changed = Change::Whole;
     }
 }
 
@@ -123,6 +151,22 @@ mod tests {
                 picture.data
             );
         }
+    }
+
+    #[test]
+    fn only_new_pictures_count_as_changed() {
+        let mut atlas = Atlas::new();
+        assert_eq!(atlas.take_changed(), Change::Whole);
+        assert_eq!(atlas.take_changed(), Change::None);
+        let a = atlas.insert(&Pixels::new(4, 6, false)).expect("room");
+        let b = atlas.insert(&Pixels::new(5, 9, false)).expect("room");
+        let width = b.x + b.width - a.x;
+        assert_eq!(atlas.take_changed(), Change::Part(a.x, a.y, width, 9));
+        // Growing moves nothing, but the card needs a larger texture.
+        while atlas.size() == FIRST_SIZE {
+            atlas.insert(&Pixels::new(100, 100, false)).expect("room");
+        }
+        assert_eq!(atlas.take_changed(), Change::Whole);
     }
 
     #[test]

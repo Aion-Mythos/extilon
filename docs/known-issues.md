@@ -63,9 +63,9 @@ The other menus were not run. Menu 4 needs lines of double size, see below.
 
 - Lines of double width or height (`ESC # 3` to `ESC # 6`) look normal.
 - Switching to 132 columns clears the screen, but does not resize the window.
-- Blinking text does not blink.
 - The real Latin-1 set (`ESC - A`) is not supported. Programs use UTF-8 instead.
-- Links from programs (OSC 8) are not clickable.
+- Links from programs (OSC 8) open with Ctrl+click, but are not underlined
+  while the mouse is over them. Only web, mail and local file links open.
 - Programs can write to the clipboard (OSC 52) but not read it. This is on
   purpose: anything you `cat` could otherwise read it.
 - The keypad has no application mode, and no codes of its own in the kitty
@@ -79,7 +79,8 @@ The other menus were not run. Menu 4 needs lines of double size, see below.
   preview of an image stays empty.
 - Double, dashed and diagonal box lines come from the font, so they may not
   join up perfectly.
-- The whole glyph texture is uploaded again when a new character appears.
+- The whole glyph texture is uploaded again when it grows, which happens at
+  most three times.
 
 ## Processes
 

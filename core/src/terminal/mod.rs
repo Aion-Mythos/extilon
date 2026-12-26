@@ -31,7 +31,7 @@ use unicode_width::UnicodeWidthChar;
 pub use mirror::{Mirror, Patch, Run, State, Update};
 pub use modes::{Modes, MouseMode};
 
-use crate::cell::{Cell, Flags};
+use crate::cell::{Cell, Flags, Underline};
 use crate::color::{Color, Palette};
 use crate::grid::{Grid, LineId, Position, Row};
 use crate::input::KeyModes;
@@ -382,6 +382,19 @@ impl Terminal {
     /// The cell at a row of the view and a column.
     pub fn view_cell(&self, row: usize, col: usize) -> Option<&Cell> {
         self.grid().line(self.view_top() + row as LineId).map(|line| line.cell(col))
+    }
+
+    /// Whether any visible text in the view blinks, so that the window has to
+    /// keep switching it on and off.
+    pub fn view_blinks(&self) -> bool {
+        let top = self.view_top();
+        (0..self.rows()).filter_map(|row| self.grid().line(top + row as LineId)).any(|line| {
+            line.cells.iter().any(|cell| {
+                cell.flags.contains(Flags::BLINK)
+                    && !cell.flags.contains(Flags::HIDDEN)
+                    && (cell.ch != ' ' || cell.flags.underline() != Underline::None)
+            })
+        })
     }
 
     // --- Text from Extilon itself -------------------------------------------

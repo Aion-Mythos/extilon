@@ -81,7 +81,9 @@ the terminal says what is wrong.
 | Shift+PgUp, Shift+PgDown | Scroll |
 | Ctrl+Shift+F | Show the system information again |
 
-Hold Shift to select text in a program that uses the mouse. Right-click a tab or
+Hold Ctrl and click a link that a program printed, such as one from `ls
+--hyperlink`, to open it. Hold Shift to select text in a program that uses the
+mouse. Right-click a tab or
 a pane for its process tree and to pause its program.
 
 ## The code

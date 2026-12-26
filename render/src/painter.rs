@@ -15,7 +15,7 @@ use extilon_core::grid::{LineId, Row};
 use extilon_core::selection::Point;
 use extilon_core::terminal::{CursorShape, Terminal};
 
-use crate::atlas::{Atlas, Slot};
+use crate::atlas::{Atlas, Change, Slot};
 use crate::boxdraw;
 use crate::bridge::{CursorArea, Frame, Vertex, load_image};
 use crate::fonts::{Fonts, Glyph, Metrics, Style};
@@ -33,6 +33,8 @@ pub struct View {
     pub focused: bool,
     /// Whether a blinking cursor is in its visible phase.
     pub cursor_on: bool,
+    /// Whether blinking text is in its hidden phase.
+    pub blink_off: bool,
     /// Text that an input method is still composing.
     pub preedit: String,
 }
@@ -170,8 +172,14 @@ impl Painter {
         force: bool,
     ) -> Frame {
         let changed = self.build(width, height, scale, (origin_x, origin_y), force);
-        let atlas_changed = self.canvas.atlas.take_changed();
-        Frame { changed, atlas_changed, atlas_size: self.canvas.atlas.size() }
+        let atlas_size = self.canvas.atlas.size();
+        let (atlas_changed, (dirty_x, dirty_y, dirty_width, dirty_height)) =
+            match self.canvas.atlas.take_changed() {
+                Change::None => (false, (0, 0, 0, 0)),
+                Change::Part(x, y, width, height) => (false, (x, y, width, height)),
+                Change::Whole => (true, (0, 0, 0, 0)),
+            };
+        Frame { changed, atlas_changed, atlas_size, dirty_x, dirty_y, dirty_width, dirty_height }
     }
 
     fn build(
@@ -462,6 +470,9 @@ impl FrameBuilder<'_> {
         if let Some(tile) = cell.extra.as_ref().and_then(|extra| extra.image)
             && self.tile(x, y, tile)
         {
+            return;
+        }
+        if cell.flags.contains(Flags::BLINK) && self.view.blink_off {
             return;
         }
         let spacer = cell.flags.contains(Flags::WIDE_SPACER);

@@ -28,4 +28,4 @@ pub use socket::{ConnectError, Connection, HELLO_LEN, check_hello, hello, is_sam
 
 /// Version of the messages. It goes up with every change to them, because the
 /// format has no names or types that an older program could skip.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;

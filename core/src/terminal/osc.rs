@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! OSC strings: window title, colours and clipboard.
+//! OSC strings: window title, colours, clipboard and links.
+
+use std::sync::Arc;
 
 use super::{Event, Terminal};
+use crate::cell::Action;
 use crate::color::Rgb;
 
 /// Longest window title that is kept.
 const MAX_TITLE: usize = 1024;
+
+/// Longest link address that is kept. Longer ones end the link instead, so a
+/// program cannot fill every cell with a huge string.
+const MAX_LINK: usize = 2048;
 
 impl Terminal {
     pub(super) fn dispatch_osc(&mut self, data: &[u8], terminator: &str) {
@@ -14,6 +21,7 @@ impl Terminal {
         match code {
             "0" | "2" => self.set_title(rest),
             "4" => self.indexed_colors(rest, terminator),
+            "8" => self.set_link(rest),
             "10" | "11" | "12" => self.dynamic_colors(code, rest, terminator),
             "52" => self.write_clipboard(rest),
             "104" => self.reset_indexed(rest),
@@ -25,6 +33,27 @@ impl Terminal {
                 self.prompt = Some(self.grid().line_id(self.screen().cursor.at.row));
             }
             _ => {}
+        }
+    }
+
+    /// `8;params;address` starts a link, and an empty address ends it. The
+    /// text printed in between becomes the link. The params, such as `id=`,
+    /// are not needed, because the cells already say which link they are in.
+    fn set_link(&mut self, text: &str) {
+        let address = text.split_once(';').map_or("", |(_, address)| address);
+        let link = (!address.is_empty() && address.len() <= MAX_LINK && is_printable(address))
+            .then(|| Arc::new(Action::Link(address.to_owned())));
+        let pen = &mut self.screen_mut().cursor.pen;
+        match link {
+            Some(link) => pen.extra_mut().action = Some(link),
+            None => {
+                if let Some(extra) = &mut pen.extra {
+                    extra.action = None;
+                    if **extra == Default::default() {
+                        pen.extra = None;
+                    }
+                }
+            }
         }
     }
 
@@ -82,6 +111,12 @@ impl Terminal {
             self.events.push(Event::Copy(text));
         }
     }
+}
+
+/// The OSC 8 rules allow only the printable ASCII characters 32 to 126 in an
+/// address; others have to be written with `%`.
+fn is_printable(address: &str) -> bool {
+    address.bytes().all(|byte| (32..=126).contains(&byte))
 }
 
 /// The form that X11 programs expect in replies.

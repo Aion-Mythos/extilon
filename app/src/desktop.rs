@@ -17,9 +17,11 @@ mod ffi {
         fn share_graphics();
         fn set_clipboard(text: &QString, primary: bool);
         fn clipboard(primary: bool) -> QString;
+        fn open_link(address: &QString) -> i32;
     }
 }
 
 pub(crate) use ffi::{
-    clipboard, has_vulkan, new_application, set_clipboard, share_graphics, warm_up_graphics,
+    clipboard, has_vulkan, new_application, open_link, set_clipboard, share_graphics,
+    warm_up_graphics,
 };

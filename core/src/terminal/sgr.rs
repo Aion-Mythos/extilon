@@ -10,13 +10,13 @@ use crate::parser::Params;
 /// Applies an SGR sequence to the pen, the cell that new text is copied from.
 pub(super) fn apply(pen: &mut Cell, params: &Params) {
     if params.is_empty() {
-        *pen = Cell::default();
+        reset(pen);
         return;
     }
     let mut groups = params.groups();
     while let Some(group) = groups.next() {
         match group[0] {
-            0 => *pen = Cell::default(),
+            0 => reset(pen),
             1 => pen.flags.insert(Flags::BOLD),
             2 => pen.flags.insert(Flags::DIM),
             3 => pen.flags.insert(Flags::ITALIC),
@@ -51,6 +51,16 @@ pub(super) fn apply(pen: &mut Cell, params: &Params) {
             n @ 100..=107 => pen.bg = Color::Indexed((n - 100 + 8) as u8),
             _ => {}
         }
+    }
+}
+
+/// `CSI 0 m` resets the style, but text stays part of an OSC 8 link until the
+/// link itself is ended.
+fn reset(pen: &mut Cell) {
+    let link = pen.extra.as_mut().and_then(|extra| extra.action.take());
+    *pen = Cell::default();
+    if link.is_some() {
+        pen.extra_mut().action = link;
     }
 }
 

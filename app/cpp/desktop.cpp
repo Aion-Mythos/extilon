@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "desktop.h"
 
+#include <QtCore/QSysInfo>
+#include <QtCore/QUrl>
 #include <QtGui/QClipboard>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QSurfaceFormat>
 #include <QtGui/QVulkanInstance>
@@ -208,4 +211,28 @@ void set_clipboard(const QString &text, bool primary)
 QString clipboard(bool primary)
 {
     return QGuiApplication::clipboard()->text(mode(primary));
+}
+
+int open_link(const QString &address)
+{
+    const QUrl url(address, QUrl::StrictMode);
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid()) {
+        return 1;
+    }
+    // Anything else could start a program that the user did not expect, such
+    // as a custom handler, from text that any program can print.
+    if (scheme == QLatin1String("file")) {
+        // A file link from another computer, as over ssh, would open the
+        // wrong file or none here.
+        const QString host = url.host();
+        if (!host.isEmpty() && host != QLatin1String("localhost")
+            && host != QSysInfo::machineHostName()) {
+            return 1;
+        }
+    } else if (scheme != QLatin1String("http") && scheme != QLatin1String("https")
+               && scheme != QLatin1String("mailto")) {
+        return 1;
+    }
+    return QDesktopServices::openUrl(url) ? 0 : 2;
 }

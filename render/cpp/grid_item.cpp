@@ -10,8 +10,11 @@
 #include <QtQuick/QSGMaterialShader>
 #include <QtQuick/QSGTexture>
 
+#include <rhi/qrhi.h>
+
 #include <cstring>
 #include <memory>
+#include <vector>
 
 #include "extilon-render/src/bridge.rs.h"
 
@@ -82,6 +85,8 @@ public:
     }
 
     std::unique_ptr<QSGTexture> atlas;
+    /// New glyphs that still have to reach the texture, with their place.
+    std::vector<std::pair<QPoint, QImage>> pending;
 };
 
 void GridShader::updateSampledImage(RenderState &state, int binding, QSGTexture **texture,
@@ -89,8 +94,22 @@ void GridShader::updateSampledImage(RenderState &state, int binding, QSGTexture 
 {
     if (binding != 1)
         return;
-    QSGTexture *atlas = static_cast<GridMaterial *>(material)->atlas.get();
+    auto *grid = static_cast<GridMaterial *>(material);
+    QSGTexture *atlas = grid->atlas.get();
+    // First the whole image, if the texture is new, and then the parts on top.
     atlas->commitTextureOperations(state.rhi(), state.resourceUpdateBatch());
+    if (!grid->pending.empty() && atlas->rhiTexture()) {
+        QVarLengthArray<QRhiTextureUploadEntry, 4> entries;
+        for (auto &[place, image] : grid->pending) {
+            QRhiTextureSubresourceUploadDescription part(image);
+            part.setDestinationTopLeft(place);
+            entries.append(QRhiTextureUploadEntry(0, 0, part));
+        }
+        QRhiTextureUploadDescription upload;
+        upload.setEntries(entries.cbegin(), entries.cend());
+        state.resourceUpdateBatch()->uploadTexture(atlas->rhiTexture(), upload);
+        grid->pending.clear();
+    }
     *texture = atlas;
 }
 
@@ -121,20 +140,32 @@ public:
         markDirty(DirtyGeometry);
     }
 
-    // shortcut: uploads the whole texture for every new glyph. That is a few
-    // megabytes at most and stops once all glyphs were seen. If it ever shows
-    // up in a profile, upload only the changed part through QRhi.
+    /// Uploads the whole atlas, which is needed when it is new or has grown.
     void setAtlas(QQuickWindow *window, rust::Slice<const uint8_t> bytes, int size)
     {
-        const QImage image(bytes.data(), size, size, size * 4, QImage::Format_RGBA8888_Premultiplied);
         m_material.atlas.reset(
-            window->createTextureFromImage(image.copy(), QQuickWindow::TextureHasAlphaChannel));
+            window->createTextureFromImage(view(bytes, size).copy(), QQuickWindow::TextureHasAlphaChannel));
         // Glyphs are drawn at their exact size, so blending would only blur.
         m_material.atlas->setFiltering(QSGTexture::Nearest);
+        m_material.pending.clear();
+        markDirty(DirtyMaterial);
+    }
+
+    /// Uploads only the rectangle with the glyphs that a frame added, which is
+    /// a few kilobytes instead of up to 64 MB.
+    void updateAtlas(rust::Slice<const uint8_t> bytes, int size, const QRect &part)
+    {
+        m_material.pending.emplace_back(part.topLeft(), view(bytes, size).copy(part));
         markDirty(DirtyMaterial);
     }
 
 private:
+    /// The atlas in Rust's memory, without a copy.
+    static QImage view(rust::Slice<const uint8_t> bytes, int size)
+    {
+        return QImage(bytes.data(), size, size, size * 4, QImage::Format_RGBA8888_Premultiplied);
+    }
+
     QSGGeometry m_geometry;
     GridMaterial m_material;
 };
@@ -208,8 +239,13 @@ QSGNode *GridItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
                                          float(scale), float(origin.x()), float(origin.y()), isNew);
     if (frame.changed)
         node->setVertices(m_painter->vertices());
-    if (frame.atlas_changed || !node->hasAtlas())
+    if (frame.atlas_changed || !node->hasAtlas()) {
         node->setAtlas(window(), m_painter->atlas_bytes(), int(frame.atlas_size));
+    } else if (frame.dirty_width > 0) {
+        const QRect part(int(frame.dirty_x), int(frame.dirty_y), int(frame.dirty_width),
+                         int(frame.dirty_height));
+        node->updateAtlas(m_painter->atlas_bytes(), int(frame.atlas_size), part);
+    }
     return node;
 }
 

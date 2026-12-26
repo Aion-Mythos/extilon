@@ -54,6 +54,21 @@ TerminalView {
         }
     }
 
+    // Blinking text, at the pace most terminals use. It runs only while some
+    // is in view, and also without the keyboard, unlike the cursor.
+    Timer {
+        property bool off: false
+
+        interval: 600
+        repeat: true
+        running: view.visible && view.textBlinks
+        onRunningChanged: off = false
+        onTriggered: {
+            off = !off;
+            view.setBlinkOff(off);
+        }
+    }
+
     MouseArea {
         property int clicks: 0
         property double lastPress: 0

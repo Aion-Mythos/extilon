@@ -48,6 +48,7 @@ mod ffi {
         #[qproperty(QString, title)]
         #[qproperty(bool, focused, READ, WRITE = set_focused, NOTIFY)]
         #[qproperty(bool, cursor_blinks)]
+        #[qproperty(bool, text_blinks)]
         #[qproperty(bool, over_link)]
         #[qproperty(QString, program)]
         #[qproperty(QString, meter)]
@@ -88,6 +89,10 @@ mod ffi {
 
         #[qinvokable]
         fn set_cursor_on(self: Pin<&mut Self>, on: bool);
+
+        /// Shows or hides blinking text.
+        #[qinvokable]
+        fn set_blink_off(self: Pin<&mut Self>, off: bool);
 
         /// Handles a key. `kind` is 1 for a press, 2 for a repeat and 3 for a
         /// release.
@@ -149,6 +154,7 @@ pub struct TerminalViewRust {
     title: QString,
     focused: bool,
     cursor_blinks: bool,
+    text_blinks: bool,
     /// Whether the mouse is on something that can be clicked.
     over_link: bool,
     /// The program in the foreground, or empty for the shell itself.
@@ -222,6 +228,7 @@ impl ffi::TerminalView {
         let blinks = pane.terminal().cursor_style().blink;
         self.as_mut().set_title(QString::from(&pane.name()));
         self.as_mut().set_cursor_blinks(blinks);
+        self.as_mut().check_text_blinks();
         self.as_mut().set_paused(pane.is_paused());
         self.as_mut().show_processes(&pane);
         self.redraw();
@@ -302,6 +309,28 @@ impl ffi::TerminalView {
         (view.focused, view.cursor_on) = (focused, true);
         painter.set_view(view);
         self.redraw();
+    }
+
+    fn set_blink_off(mut self: Pin<&mut Self>, off: bool) {
+        let painter = self.as_mut().painter();
+        if painter.view().blink_off != off {
+            let mut view = painter.view().clone();
+            view.blink_off = off;
+            painter.set_view(view);
+            self.redraw();
+        }
+    }
+
+    /// Starts or stops the timer for blinking text. Only text in the view
+    /// counts, so that it runs only while there is something to blink.
+    fn check_text_blinks(mut self: Pin<&mut Self>) {
+        let blinks = self.pane.as_ref().is_some_and(|pane| pane.terminal().view_blinks());
+        if self.text_blinks != blinks {
+            self.as_mut().set_text_blinks(blinks);
+            if !blinks {
+                self.set_blink_off(false);
+            }
+        }
     }
 
     fn set_cursor_on(mut self: Pin<&mut Self>, on: bool) {
@@ -435,7 +464,8 @@ impl ffi::TerminalView {
         let held = [LEFT, MIDDLE, RIGHT].into_iter().find(|button| buttons & button != 0);
         let button = held.map_or(MouseButton::None, qt_button);
         let Some(origin) = self.pressed else {
-            let over_link = self.action_at(at).is_some();
+            let ctrl = keymap::mods(modifiers).contains(Mods::CTRL);
+            let over_link = self.action_at(at).is_some_and(|action| opens(&action, ctrl));
             self.as_mut().set_over_link(over_link);
             self.report_mouse(MouseKind::Move, button, at, keymap::mods(modifiers));
             return;
@@ -470,7 +500,9 @@ impl ffi::TerminalView {
         let mut rust = self.as_mut().rust_mut();
         let clicked = rust.pressed.take().filter(|_| !rust.selecting);
         rust.selecting = false;
-        if let Some(action) = clicked.and_then(|at| self.action_at(at)) {
+        let ctrl = keymap::mods(modifiers).contains(Mods::CTRL);
+        let action = clicked.and_then(|at| self.action_at(at));
+        if let Some(action) = action.filter(|action| opens(action, ctrl)) {
             self.act(&action);
             return;
         }
@@ -498,6 +530,13 @@ impl ffi::TerminalView {
                     self.notice(QString::from("Oyster is not installed"));
                 }
             }
+            Action::Link(address) => match desktop::open_link(&QString::from(address)) {
+                0 => {}
+                1 => {
+                    self.notice(QString::from("Extilon opens only web, mail and local file links"))
+                }
+                _ => self.notice(QString::from(&format!("Nothing could open {address}"))),
+            },
         }
     }
 
@@ -536,7 +575,7 @@ impl ffi::TerminalView {
 
     /// Scrolls the history, or presses arrow keys in full-screen programs such
     /// as less, which have none.
-    fn scroll_rows(self: Pin<&mut Self>, rows: isize) {
+    fn scroll_rows(mut self: Pin<&mut Self>, rows: isize) {
         let Some(pane) = &self.pane else { return };
         let mut terminal = pane.terminal();
         if terminal.is_alternate() {
@@ -554,16 +593,18 @@ impl ffi::TerminalView {
         }
         terminal.scroll_view(rows);
         drop(terminal);
+        self.as_mut().check_text_blinks();
         self.redraw();
     }
 
-    fn scroll_pages(self: Pin<&mut Self>, pages: i32) {
+    fn scroll_pages(mut self: Pin<&mut Self>, pages: i32) {
         let Some(pane) = &self.pane else { return };
         let mut terminal = pane.terminal();
         // One row of overlap helps to find where one was.
         let page = terminal.rows().saturating_sub(1).max(1) as isize;
         terminal.scroll_view(pages as isize * page);
         drop(terminal);
+        self.as_mut().check_text_blinks();
         self.redraw();
     }
 
@@ -619,4 +660,11 @@ fn qt_button(button: i32) -> MouseButton {
         RIGHT => MouseButton::Right,
         _ => MouseButton::None,
     }
+}
+
+/// Whether a click opens `action`. A link from a program needs Ctrl, so that
+/// a program cannot turn a plain click, as on a file name in `ls`, into
+/// opening something.
+fn opens(action: &Action, ctrl: bool) -> bool {
+    !matches!(action, Action::Link(_)) || ctrl
 }

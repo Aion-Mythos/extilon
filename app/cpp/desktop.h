@@ -27,3 +27,8 @@ void set_clipboard(const QString &text, bool primary);
 
 /// The text on the clipboard or the primary selection.
 QString clipboard(bool primary);
+
+/// Opens a web, mail or file address with the program the desktop chooses for
+/// it. Returns 0 if that worked, 1 for other kinds of address, which are not
+/// opened, and 2 if nothing could open it.
+int open_link(const QString &address);

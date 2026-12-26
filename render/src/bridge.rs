@@ -24,8 +24,14 @@ mod ffi {
     /// What `Painter::paint` did.
     struct Frame {
         changed: bool,
+        /// The whole atlas has to be uploaded again.
         atlas_changed: bool,
         atlas_size: u32,
+        /// Else only this rectangle of it, if `dirty_width` is not 0.
+        dirty_x: u32,
+        dirty_y: u32,
+        dirty_width: u32,
+        dirty_height: u32,
     }
 
     /// Where the cursor is, in logical pixels.
