@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "extilon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "extilon-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "extilon-core",
  "extilon-layout",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "extilon-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "unicode-width 0.2.3",
@@ -354,14 +354,14 @@ dependencies = [
 
 [[package]]
 name = "extilon-layout"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "extilon-mux"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "extilon-core",
  "extilon-layout",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "extilon-procwatch"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rustix",
  "serde",
@@ -382,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "extilon-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "extilon-core",
  "extilon-layout",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "extilon-pty"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "rustix",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "extilon-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cxx",
  "cxx-build",

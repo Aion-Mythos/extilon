@@ -2,7 +2,7 @@
 # Used by package.sh, which also puts the source archive beside this file.
 
 pkgname=extilon
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Terminal emulator for Wayland with sessions, panes and an eye on processes"
 arch=(x86_64)
