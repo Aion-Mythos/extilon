@@ -9,10 +9,10 @@ lists it.
 ## Install
 
 On an up-to-date Arch Linux (x86-64), download
-[extilon-0.1.0-1-x86_64.pkg.tar.zst](https://github.com/Aion-Mythos/extilon/releases/download/v0.1.0/extilon-0.1.0-1-x86_64.pkg.tar.zst)
+[extilon-0.2.0-1-x86_64.pkg.tar.zst](https://github.com/Aion-Mythos/extilon/releases/download/v0.2.0/extilon-0.2.0-1-x86_64.pkg.tar.zst)
 and install it from the folder it is in:
 
-    sudo pacman -U extilon-0.1.0-1-x86_64.pkg.tar.zst
+    sudo pacman -U extilon-0.2.0-1-x86_64.pkg.tar.zst
 
 Extilon is then in the application menu. `ttf-jetbrains-mono` has the default
 font, and without it another monospace font is used. `sudo pacman -R extilon`
