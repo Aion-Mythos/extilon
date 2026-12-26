@@ -215,6 +215,9 @@ fn a_shell_runs_and_the_daemon_ends_with_it() {
 fn everything_is_still_there_after_the_window_was_closed() {
     let daemon = Daemon::start("reattach");
     let mut window = daemon.window(Named::Name("work".into()));
+    // Typed before the prompt, the echo of the command would come first and
+    // the prompt would land in front of "100".
+    window.wait_for_text("$");
     window.type_text("seq 100 400; sleep 0.5; echo do''ne\n");
     window.wait_for_text("\n400\n");
     let pane = window.focus();
