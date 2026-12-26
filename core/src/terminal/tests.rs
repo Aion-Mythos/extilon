@@ -432,8 +432,8 @@ fn soft_reset_keeps_the_text() {
 
 #[test]
 fn device_queries() {
-    assert_eq!(reply("\x1b[c"), "\x1b[?62;22c");
-    assert_eq!(reply("\x1bZ"), "\x1b[?62;22c");
+    assert_eq!(reply("\x1b[c"), "\x1b[?62;4;22c");
+    assert_eq!(reply("\x1bZ"), "\x1b[?62;4;22c");
     assert_eq!(reply("\x1b[>c"), "\x1b[>1;1;0c");
     assert_eq!(reply("\x1b[5n"), "\x1b[0n");
     assert_eq!(reply("\x1b[2;3H\x1b[6n"), "\x1b[2;3R");
@@ -557,6 +557,106 @@ fn osc_8_makes_the_text_in_between_a_link() {
     assert_eq!(link(&after("\x1b]8;;https://a b\u{e9}\x07a"), 0), None);
     // Erased cells are no link.
     assert_eq!(link(&after("\x1b]8;;https://example.org\x07a\x1b[1K"), 0), None);
+}
+
+// --- Pictures ---------------------------------------------------------------
+
+/// The picture tile of a cell, if it has one.
+fn tile(term: &Terminal, row: usize, col: usize) -> Option<crate::image::PictureTile> {
+    term.grid().row(row).cell(col).extra.as_ref().and_then(|extra| extra.picture)
+}
+
+/// A 4x8 terminal whose cells are 2x2 pixels, after `input`.
+fn with_cells(input: &str) -> Terminal {
+    let mut term = term(4, 8);
+    term.resize(4, 8, (2, 2));
+    term.feed(input.as_bytes());
+    term
+}
+
+// 4x2 RGBA pixels, red, as base64.
+const RED_4X2: &str = "/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP8=";
+
+#[test]
+fn kitty_pictures_cover_cells_and_move_the_cursor() {
+    let mut term = with_cells(&format!("ab\x1b_Ga=T,f=32,s=4,v=2,i=5;{RED_4X2}\x1b\\"));
+    // 4x2 pixels are 2x1 cells, after the text.
+    let first = tile(&term, 0, 2).expect("a tile");
+    assert_eq!((first.source, first.image_id), ([0, 0, 2, 2], 5));
+    assert_eq!(tile(&term, 0, 3).expect("a tile").source, [2, 0, 2, 2]);
+    assert_eq!(tile(&term, 0, 4), None);
+    assert_eq!((term.cursor().row, term.cursor().col), (0, 4));
+    assert_eq!(term.take_replies(), b"\x1b_Gi=5;OK\x1b\\");
+    let picture = term.images().get(first.key).expect("kept");
+    assert_eq!(picture.pixel(3, 1), [255, 0, 0, 255]);
+}
+
+#[test]
+fn kitty_pictures_arrive_in_pieces_and_can_be_placed_again() {
+    let (one, two) = RED_4X2.split_at(20);
+    let input = format!(
+        "\x1b_Ga=t,q=1,f=32,s=4,v=2,i=9,m=1;{one}\x1b\\\x1b_Gm=0;{two}\x1b\\\x1b_Ga=p,i=9,c=4,r=2,C=1\x1b\\"
+    );
+    let mut term = with_cells(&input);
+    // q=1 hid the OK for the picture, so only the placement answers.
+    assert_eq!(term.take_replies(), b"\x1b_Gi=9;OK\x1b\\");
+    // Scaled to 4x2 cells: each shows a share of the picture.
+    assert_eq!(tile(&term, 1, 3).expect("a tile").source, [3, 1, 1, 1]);
+    assert_eq!((term.cursor().row, term.cursor().col), (0, 0), "C=1 keeps the cursor");
+}
+
+#[test]
+fn kitty_queries_and_errors_are_answered() {
+    let mut term = with_cells("\x1b_Ga=q,i=31,s=1,v=1,f=24;AAAA\x1b\\");
+    assert_eq!(term.take_replies(), b"\x1b_Gi=31;OK\x1b\\");
+    assert!(term.images().key_of(31).is_none(), "a query keeps nothing");
+    let mut term = with_cells("\x1b_Ga=p,i=4\x1b\\\x1b_Ga=t,t=f,i=6;AAAA\x1b\\");
+    let replies = String::from_utf8(term.take_replies()).expect("UTF-8");
+    assert!(replies.starts_with("\x1b_Gi=4;ENOENT"), "{replies:?}");
+    assert!(replies.contains("i=6;EINVAL"), "{replies:?}");
+    // Without an id there is no answer at all.
+    let mut term = with_cells("\x1b_Ga=p\x1b\\");
+    assert_eq!(term.take_replies(), b"");
+}
+
+#[test]
+fn kitty_deletes_by_id_and_placement() {
+    let place = |p: u32| format!("\x1b_Ga=p,i=5,p={p},c=1,r=1,q=2\x1b\\");
+    let input = format!("\x1b_Ga=t,f=32,s=4,v=2,i=5,q=2;{RED_4X2}\x1b\\{}{}", place(1), place(2));
+    let mut term = with_cells(&input);
+    assert!(tile(&term, 0, 0).is_some() && tile(&term, 0, 1).is_some());
+    term.feed(b"\x1b_Ga=d,d=i,i=5,p=1\x1b\\");
+    assert!(tile(&term, 0, 0).is_none() && tile(&term, 0, 1).is_some());
+    term.feed(b"\x1b_Ga=d,d=I,i=5\x1b\\");
+    assert!(tile(&term, 0, 1).is_none());
+    assert!(term.images().key_of(5).is_none());
+}
+
+#[test]
+fn compressed_kitty_pictures_are_unpacked() {
+    // zlib.compress(bytes([0, 0, 255] * 2)): a 2x1 blue picture.
+    let input = "\x1b_Ga=T,f=24,o=z,s=2,v=1,i=3,q=2;eJxjYPjPwPAfAAUBAf8=\x1b\\";
+    let term = with_cells(input);
+    let key = tile(&term, 0, 0).expect("a tile").key;
+    assert_eq!(term.images().get(key).expect("kept").pixel(1, 0), [0, 0, 255, 255]);
+}
+
+#[test]
+fn sixel_pictures_go_where_the_cursor_is() {
+    // Red, 3 pixels wide and 6 high: 2x3 cells of 2x2 pixels.
+    let term = with_cells("x\x1bPq#1;2;100;0;0#1!3~\x1b\\");
+    assert!(tile(&term, 0, 0).is_none());
+    assert_eq!(tile(&term, 2, 2).expect("a tile").source, [2, 4, 2, 2]);
+    assert_eq!((term.cursor().row, term.cursor().col), (3, 1), "below, where it started");
+    assert_eq!(reply("\x1b[c"), "\x1b[?62;4;22c", "says it can do Sixel");
+}
+
+#[test]
+fn text_over_a_picture_replaces_it() {
+    let mut term = with_cells(&format!("\x1b_Ga=T,f=32,s=4,v=2,i=5,q=2;{RED_4X2}\x1b\\"));
+    term.feed(b"\rA");
+    assert!(tile(&term, 0, 0).is_none());
+    assert!(tile(&term, 0, 1).is_some());
 }
 
 // --- The window's side --------------------------------------------------------------

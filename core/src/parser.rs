@@ -17,9 +17,10 @@
 const MAX_PARAMS: usize = 32;
 /// Real sequences use at most two intermediate bytes. A longer one is ignored.
 const MAX_INTERMEDIATES: usize = 3;
-/// Cap for OSC and DCS strings, so that a stray opener in binary output cannot
-/// eat all memory. It is large enough for a clipboard write (OSC 52).
-const MAX_STRING: usize = 1 << 20;
+/// Cap for OSC, DCS and APC strings, so that a stray opener in binary output
+/// cannot eat all memory. It is large enough for a clipboard write (OSC 52)
+/// and a Sixel picture, which comes in one DCS.
+const MAX_STRING: usize = 16 << 20;
 
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
@@ -43,6 +44,8 @@ pub trait Handler {
     fn osc(&mut self, data: &[u8], terminator: &'static str);
     /// `DCS params intermediates final data`.
     fn dcs(&mut self, params: &Params, intermediates: &[u8], last: u8, data: &[u8]);
+    /// `APC data`, which the Kitty graphics protocol uses.
+    fn apc(&mut self, _data: &[u8]) {}
 }
 
 /// The numbers in a CSI or DCS sequence.
@@ -138,7 +141,8 @@ enum State {
     DcsPassthrough,
     DcsIgnore,
     OscString,
-    SosPmApcString,
+    ApcString,
+    SosPmString,
 }
 
 /// The state machine. Input can be split at any byte.
@@ -234,10 +238,10 @@ impl Parser {
             State::CsiIgnore => self.csi_ignore(handler, byte),
             State::DcsEntry | State::DcsParam => self.dcs_param(byte),
             State::DcsIntermediate => self.dcs_intermediate(byte),
-            State::DcsPassthrough => self.collect_string(byte),
+            State::DcsPassthrough | State::ApcString => self.collect_string(byte),
             State::OscString => self.osc_string(handler, byte),
             // Only the "anywhere" transitions lead out of these.
-            State::DcsIgnore | State::SosPmApcString => {}
+            State::DcsIgnore | State::SosPmString => {}
         }
     }
 
@@ -255,6 +259,7 @@ impl Parser {
             State::DcsPassthrough => {
                 handler.dcs(&self.params, &self.intermediates, self.dcs_final, &self.string);
             }
+            State::ApcString => handler.apc(&self.string),
             _ => {}
         }
         self.state = State::Ground;
@@ -280,7 +285,8 @@ impl Parser {
             b'[' => State::CsiEntry,
             b']' => State::OscString,
             b'P' => State::DcsEntry,
-            b'X' | b'^' | b'_' => State::SosPmApcString,
+            b'_' => State::ApcString,
+            b'X' | b'^' => State::SosPmString,
             _ => {
                 handler.esc(&[], byte);
                 State::Ground

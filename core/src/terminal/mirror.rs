@@ -16,7 +16,9 @@
 //! its long history has arrived, and a program that prints a lot does not have
 //! to wait for text that nobody could read anyway.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +26,7 @@ use super::{CursorStyle, Modes, Terminal};
 use crate::cell::{Cell, Extra, Flags};
 use crate::color::{Color, Palette};
 use crate::grid::{Grid, LineId, Position, Row};
+use crate::image::Picture;
 
 /// Rows of scrollback in one update. Keeps single messages small, so that a
 /// long history does not hold up what happens on the screen.
@@ -103,6 +106,9 @@ pub struct Update {
     pub state: Option<State>,
     /// The colours, if they changed.
     pub palette: Option<Box<Palette>>,
+    /// Pictures that the cells in this update show and the window does not
+    /// have yet, by key.
+    pub pictures: Vec<(u64, Arc<Picture>)>,
 }
 
 /// What a window knows about one of the two screens.
@@ -127,6 +133,8 @@ pub struct Mirror {
     cursor: Position,
     state: Option<State>,
     palette: Option<Box<Palette>>,
+    /// The keys of the pictures that the window has.
+    pictures: BTreeSet<u64>,
 }
 
 impl Mirror {
@@ -185,6 +193,16 @@ impl Mirror {
         (self.alternate, self.cursor) = (alternate, cursor);
         self.state = state.clone().or(self.state.take());
         self.palette = palette.clone().or(self.palette.take());
+        let mut pictures = Vec::new();
+        for run in patches.iter().chain(&history).flat_map(|patch| &patch.runs) {
+            let Some(tile) = run.extra.as_ref().and_then(|extra| extra.picture) else { continue };
+            if !self.pictures.contains(&tile.key)
+                && let Some(picture) = terminal.images.get(tile.key)
+            {
+                self.pictures.insert(tile.key);
+                pictures.push((tile.key, Arc::clone(picture)));
+            }
+        }
         Some(Update {
             alternate,
             restart: !known,
@@ -196,6 +214,7 @@ impl Mirror {
             history,
             state,
             palette,
+            pictures,
         })
     }
 }
@@ -328,6 +347,9 @@ impl Terminal {
             self.view_top = None;
         }
         self.on_alternate = update.alternate;
+        for (key, picture) in update.pictures {
+            self.images.insert(key, picture);
+        }
         let screen = self.screen_mut();
         screen.grid.follow(update.size, update.first, update.top, update.restart);
         for patch in update.history {
@@ -409,6 +431,27 @@ mod tests {
             compare(&original, &copy, &format!("step {index}"));
         }
         assert_eq!(sync(&original, &mut mirror, &mut copy), 0, "nothing changed");
+    }
+
+    #[test]
+    fn a_copy_gets_each_picture_once() {
+        let mut original = Terminal::new(4, 10, 8);
+        original.resize(4, 10, (2, 2));
+        let (mut mirror, mut copy) = (Mirror::default(), Terminal::new(1, 1, 0));
+        // A red 2x2 Sixel picture, twice.
+        original.feed(b"\x1bPq#1;2;100;0;0#1!2B\x1b\\\x1b[5G\x1bPq#1!2B\x1b\\");
+        let updates: Vec<Update> = std::iter::from_fn(|| mirror.update(&original)).collect();
+        let sent: usize = updates.iter().map(|update| update.pictures.len()).sum();
+        assert_eq!(sent, 2);
+        updates.into_iter().for_each(|update| copy.apply(update));
+        compare(&original, &copy, "pictures");
+        let tile = copy.grid().row(0).cell(0).extra.as_ref().and_then(|extra| extra.picture);
+        let key = tile.expect("a tile").key;
+        assert_eq!(copy.images().get(key).expect("arrived").pixel(1, 1), [255, 0, 0, 255]);
+
+        original.feed(b"\r\n\n");
+        let again = std::iter::from_fn(|| mirror.update(&original));
+        assert_eq!(again.map(|update| update.pictures.len()).sum::<usize>(), 0);
     }
 
     #[test]

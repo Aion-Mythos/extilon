@@ -6,7 +6,7 @@ use super::{CursorShape, CursorStyle, Event, Terminal, sgr};
 use crate::parser::{Handler, Params};
 
 /// A VT220 with colour. Programs use this to decide what they may send.
-const PRIMARY_ATTRIBUTES: &str = "\x1b[?62;22c";
+const PRIMARY_ATTRIBUTES: &str = "\x1b[?62;4;22c";
 /// Limit for the stacks that programs push to and may forget to pop.
 const MAX_STACK: usize = 16;
 
@@ -156,7 +156,14 @@ impl Handler for Terminal {
         match (intermediates, last) {
             (b"$", b'q') => self.report_setting(data),
             (b"+", b'q') => self.report_capabilities(data),
+            (b"", b'q') => self.sixel(data),
             _ => {}
+        }
+    }
+
+    fn apc(&mut self, data: &[u8]) {
+        if let Some(command) = data.strip_prefix(b"G") {
+            self.kitty_graphics(command);
         }
     }
 }

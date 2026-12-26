@@ -75,8 +75,13 @@ The other menus were not run. Menu 4 needs lines of double size, see below.
 
 ## Drawing
 
-- Pictures from programs (the kitty and Sixel protocols) are not shown, so yazi's
-  preview of an image stays empty.
+- Of the Kitty graphics protocol, animations, Unicode placeholders and pictures
+  sent as files or shared memory are not supported. Programs that need
+  placeholders, such as yazi inside tmux, show no picture. A picture also has
+  no layer of its own: text printed over it replaces that part of it.
+- Interlaced PNG files are refused.
+- The pictures of one pane may take 256 MB together. Older ones are dropped,
+  and the cells that showed them stay empty.
 - Double, dashed and diagonal box lines come from the font, so they may not
   join up perfectly.
 - The whole glyph texture is uploaded again when it grows, which happens at

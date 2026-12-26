@@ -107,7 +107,9 @@ impl Terminal {
     /// it would let any program, even over ssh, see what was last copied.
     fn write_clipboard(&mut self, text: &str) {
         let Some((_, payload)) = text.split_once(';') else { return };
-        if let Some(text) = decode_base64(payload).and_then(|bytes| String::from_utf8(bytes).ok()) {
+        if let Some(text) =
+            decode_base64(payload.as_bytes()).and_then(|bytes| String::from_utf8(bytes).ok())
+        {
             self.events.push(Event::Copy(text));
         }
     }
@@ -125,10 +127,11 @@ fn x11(Rgb { r, g, b }: Rgb) -> String {
 }
 
 /// Decodes base64, or returns `None` if there is anything else in the text.
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut bits, mut count) = (0_u32, 0);
-    for byte in text.trim_end_matches('=').bytes() {
+    let end = text.iter().rposition(|&byte| byte != b'=').map_or(0, |at| at + 1);
+    for &byte in &text[..end] {
         let value = match byte {
             b'A'..=b'Z' => byte - b'A',
             b'a'..=b'z' => byte - b'a' + 26,

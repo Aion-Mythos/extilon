@@ -10,6 +10,7 @@
 pub mod cell;
 pub mod color;
 pub mod grid;
+pub mod image;
 pub mod input;
 pub mod parser;
 pub mod selection;

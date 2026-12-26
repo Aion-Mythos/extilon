@@ -58,6 +58,13 @@ return {
 
 `keys = { layouts = { dev = "Ctrl+Alt+D" } }` in `init.lua` gives it a shortcut.
 
+## Pictures
+
+Programs can show pictures with the Kitty graphics protocol or with Sixel, so
+yazi's previews, `timg`, `chafa` and `img2sixel` work. A picture belongs to the
+cells it covers: it scrolls with the text and stays when the window is closed
+and opened again.
+
 ## Configuration
 
 The first start writes `~/.config/extilon/init.lua`, two themes and a file that

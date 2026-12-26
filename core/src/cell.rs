@@ -136,6 +136,8 @@ pub struct Extra {
     pub image: Option<ImageTile>,
     /// What a click does.
     pub action: Option<std::sync::Arc<Action>>,
+    /// Part of a picture from a program to draw instead of text.
+    pub picture: Option<crate::image::PictureTile>,
 }
 
 /// One character cell.

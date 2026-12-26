@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use extilon_core::cell::{Cell, Flags, ImageTile, Underline};
 use extilon_core::color::{Color, Palette, Rgb};
 use extilon_core::grid::{LineId, Row};
+use extilon_core::image::{Picture as Image, PictureTile};
 use extilon_core::selection::Point;
 use extilon_core::terminal::{CursorShape, Terminal};
 
@@ -67,6 +68,9 @@ enum Picture {
     Cluster(String, Style, bool),
     Underline(u8),
     Tile(ImageTile),
+    /// A cell of a picture from a program. Fonts change the cell size, and
+    /// then the cache is cleared, so the size need not be part of this.
+    Program(PictureTile),
 }
 
 /// Draws one terminal.
@@ -472,6 +476,10 @@ impl FrameBuilder<'_> {
         {
             return;
         }
+        if let Some(tile) = cell.extra.as_ref().and_then(|extra| extra.picture) {
+            self.picture(x, y, tile);
+            return;
+        }
         if cell.flags.contains(Flags::BLINK) && self.view.blink_off {
             return;
         }
@@ -569,6 +577,19 @@ impl FrameBuilder<'_> {
         true
     }
 
+    /// One cell of a picture from a program. A picture that is no longer kept
+    /// leaves the cell empty.
+    fn picture(&mut self, x: i32, y: i32, tile: PictureTile) {
+        let terminal = self.terminal;
+        let Some(image) = terminal.images().get(tile.key) else { return };
+        let (width, height) = (self.metrics.cell_width, self.metrics.cell_height);
+        let draw =
+            || Some(Glyph { pixels: scale(image, tile.source, width, height), left: 0, top: 0 });
+        if let Some(sprite) = self.canvas.sprite(Picture::Program(tile), draw) {
+            self.canvas.stamp(sprite, x, y, Rgb::default());
+        }
+    }
+
     /// Text that an input method is composing goes at the cursor, underlined.
     fn preedit(&mut self) {
         let at = self.terminal.cursor();
@@ -589,6 +610,42 @@ impl FrameBuilder<'_> {
             x += self.metrics.cell_width as i32;
         }
     }
+}
+
+/// Scales a rectangle of a picture to one cell. Each pixel of the cell is
+/// the average of the pixels of the picture that it covers, which keeps
+/// shrunk photos smooth; when it covers less than one, it takes the nearest.
+fn scale(image: &Image, [left, top, width, height]: [u32; 4], to_w: u32, to_h: u32) -> Pixels {
+    let mut out = Pixels::new(to_w, to_h, true);
+    let span = |start: u32, size: u32, to: u32, at: u32| {
+        let from = u64::from(start) + u64::from(size) * u64::from(at) / u64::from(to);
+        let end = u64::from(start) + (u64::from(size) * u64::from(at + 1)).div_ceil(u64::from(to));
+        (from as u32, (end as u32).max(from as u32 + 1))
+    };
+    for dy in 0..to_h {
+        let (y0, y1) = span(top, height, to_h, dy);
+        for dx in 0..to_w {
+            let (x0, x1) = span(left, width, to_w, dx);
+            let mut sum = [0_u32; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let [r, g, b, a] = image.pixel(sx, sy).map(u32::from);
+                    // Premultiplied, as the atlas wants, before averaging, so
+                    // that transparent pixels do not darken their neighbours.
+                    sum[0] += r * a / 255;
+                    sum[1] += g * a / 255;
+                    sum[2] += b * a / 255;
+                    sum[3] += a;
+                }
+            }
+            let count = (y1 - y0) * (x1 - x0);
+            let at = ((dy * to_w + dx) * 4) as usize;
+            for (slot, total) in out.data[at..at + 4].iter_mut().zip(sum) {
+                *slot = (total / count) as u8;
+            }
+        }
+    }
+    out
 }
 
 /// Curly, dotted and dashed underlines, one cell wide so that they join up.

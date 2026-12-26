@@ -10,12 +10,14 @@
 //! - `modes.rs`: settings that are switched on and off
 //! - `sgr.rs`: colours and attributes
 //! - `osc.rs`: title, colour queries and clipboard
+//! - `graphics.rs`: pictures, with the Kitty graphics protocol and Sixel
 //! - `charset.rs`: the line-drawing character set
 //! - `mirror.rs`: keeping a copy of a terminal in another process
 
 mod charset;
 mod dispatch;
 mod edit;
+mod graphics;
 mod mirror;
 mod modes;
 mod osc;
@@ -23,6 +25,7 @@ mod sgr;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +37,7 @@ pub use modes::{Modes, MouseMode};
 use crate::cell::{Cell, Flags, Underline};
 use crate::color::{Color, Palette};
 use crate::grid::{Grid, LineId, Position, Row};
+use crate::image::Images;
 use crate::input::KeyModes;
 use crate::parser::Parser;
 use crate::selection::{Granularity, Point, Selection};
@@ -175,6 +179,13 @@ pub struct Terminal {
     /// Kitty keyboard flags, if this is a copy of another terminal. It only
     /// needs those in use, not the whole stack.
     keyboard_of_original: Option<u8>,
+    /// Pictures from programs.
+    images: Images,
+    /// A Kitty picture that arrives in pieces.
+    graphics_pending: Option<graphics::Pending>,
+    /// Kitty's `I=` numbers and the ids they were given.
+    image_numbers: BTreeMap<u32, u32>,
+    next_image_id: u32,
 }
 
 impl Terminal {
@@ -203,6 +214,10 @@ impl Terminal {
             replies: Vec::new(),
             events: Vec::new(),
             keyboard_of_original: None,
+            images: Images::default(),
+            graphics_pending: None,
+            image_numbers: BTreeMap::new(),
+            next_image_id: 0,
         }
     }
 
@@ -493,6 +508,8 @@ impl Terminal {
         self.palette = self.theme_palette.clone();
         self.tab_stops = default_tab_stops(self.cols());
         self.selection = None;
+        self.images.clear();
+        self.graphics_pending = None;
         self.erase_rows(0, self.rows());
         self.move_to(0, 0);
     }
