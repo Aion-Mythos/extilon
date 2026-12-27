@@ -19,6 +19,15 @@ fn main() {
 
     let mut cc = cxx_build::bridge("src/bridge.rs");
     cc.file("cpp/grid_item.cpp").file(resources).include("cpp").includes(&qt.include_paths);
+    // `rhi/qrhi.h` is not among the public headers. Qt keeps it in the folder
+    // of the version, as `QtGui/6.12.1/QtGui/rhi/qrhi.h`, which CMake adds for
+    // `Qt6::GuiPrivate`. That folder's headers also need QtCore's.
+    for dir in &qt.include_paths {
+        if dir.ends_with("QtGui") || dir.ends_with("QtCore") {
+            let private = dir.join(&qt.version);
+            cc.include(&private).include(private.join(dir.file_name().unwrap_or_default()));
+        }
+    }
     cc.std("c++20").compile("extilon-render-cpp");
     // C++ has to come before the libraries it needs, so Qt is named only now.
     qt.link_paths.iter().for_each(|dir| println!("cargo::rustc-link-search={}", dir.display()));
